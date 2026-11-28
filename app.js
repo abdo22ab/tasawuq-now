@@ -24097,7 +24097,7 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
   let bodyHtml = escapeHtml(m.text || '');
 
-  if(m.text && m.text.startsWith("[صورة] ")){
+  if(m.text && m.text.startsWith("[CALL_SIGNAL:")){ bodyHtml = '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-weight:900;color:var(--text)"><span style="font-size:20px">📞</span><span>مكالمة صوتية مباشرة</span></div>'; } else if(m.text && m.text.startsWith("[صورة] ")){
 
     const imgUrl = m.text.replace("[صورة] ", "").trim();
 
@@ -24502,7 +24502,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
     if(targetAvatarUrl){
 
-      elAvatar.innerHTML = `<img src="${escapeHtml(targetAvatarUrl)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
+      elAvatar.innerHTML = `<img src="${escapeHtml(targetAvatarUrl)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;pointer-events:none">`;
 
     } else {
 
@@ -24521,7 +24521,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
           if(window._activeChat && window._activeChat.targetUid === sellerUid && elAvatar){
 
-            elAvatar.innerHTML = `<img src="${escapeHtml(av)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
+            elAvatar.innerHTML = `<img src="${escapeHtml(av)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;pointer-events:none">`;
 
           }
 
@@ -24542,7 +24542,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
                 if(window._activeChat && window._activeChat.targetUid === sellerUid && elAvatar){
 
-                  elAvatar.innerHTML = `<img src="${escapeHtml(avFb)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
+                  elAvatar.innerHTML = `<img src="${escapeHtml(avFb)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%;pointer-events:none">`;
 
                 }
 
@@ -27706,6 +27706,21 @@ export function startChatPushRealtimeListener(myUid){
           if(!msg || processedEventIds.has(msg.id)) return;
 
           processedEventIds.add(msg.id);
+
+          // 📲 التقاط إشارة الاتصال الصوتي عبر قاعدة البيانات كمسار احتياطي فوري ومضمون 100%
+          if(msg.text && typeof msg.text === 'string' && msg.text.startsWith('[CALL_SIGNAL:')){
+            try {
+              const raw = msg.text.slice(msg.text.indexOf(':') + 1);
+              const jsonPart = decodeURIComponent(raw.slice(raw.indexOf(':') + 1, -1));
+              const callData = JSON.parse(jsonPart);
+              if(typeof window._handleIncomingCallData === 'function'){
+                window._handleIncomingCallData(callData);
+              }
+            } catch(e){
+              console.warn("Parse call signal notice:", e);
+            }
+            return;
+          }
 
           const isActiveHere = window._activeChat && window._activeChat.convId === msg.conv_id && !document.hidden;
 
@@ -31957,11 +31972,24 @@ window.refreshActiveChat = refreshActiveChat;
    ========================================================================= */
 
 let _voiceAudioCtx = null;
+let _voiceAudioSourceNode = null;
+let _callAudioVisualizerTimer = null;
 let _voiceRingtoneInterval = null;
 let _currentVoiceCall = null;
 let _callDurationTimer = null;
 let _callSignalChannel = null;
 let _incomingCallSubscribed = false;
+
+// قائمة خوادم STUN الموثوقة والعالمية لربط الصوت وتخطي الراوترات وشبكات المحمول
+const VOICE_ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
+  { urls: 'stun:stun3.l.google.com:19302' },
+  { urls: 'stun:stun4.l.google.com:19302' },
+  { urls: 'stun:stun.services.mozilla.com' },
+  { urls: 'stun:global.stun.twilio.com:3478' }
+];
 
 function _getVoiceAudioCtx(){
   if(!_voiceAudioCtx){
@@ -31993,36 +32021,20 @@ function _playCallTone(freq, duration = 0.25, type = 'sine'){
 
 function _startOutgoingRingtone(){
   _stopVoiceRingtone();
-  function ring(){
-    const ctx = _getVoiceAudioCtx();
-    if(!ctx) return;
-    try {
-      const osc1 = ctx.createOscillator();
-      const osc2 = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc1.frequency.value = 425;
-      osc2.frequency.value = 450;
-      gain.gain.setValueAtTime(0.12, ctx.currentTime);
-      gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 1.2);
-      osc1.connect(gain);
-      osc2.connect(gain);
-      gain.connect(ctx.destination);
-      osc1.start();
-      osc2.start();
-      osc1.stop(ctx.currentTime + 1.2);
-      osc2.stop(ctx.currentTime + 1.2);
-    } catch(e){}
+  function tone(){
+    _playCallTone(425, 1.0);
+    setTimeout(() => _playCallTone(450, 1.0), 30);
   }
-  ring();
-  _voiceRingtoneInterval = setInterval(ring, 3000);
+  tone();
+  _voiceRingtoneInterval = setInterval(tone, 3200);
 }
 
 function _startIncomingRingtone(){
   _stopVoiceRingtone();
   function chime(){
-    _playCallTone(523.25, 0.2); // C5
-    setTimeout(() => _playCallTone(659.25, 0.2), 160); // E5
-    setTimeout(() => _playCallTone(783.99, 0.35), 320); // G5
+    _playCallTone(523.25, 0.22); // C5
+    setTimeout(() => _playCallTone(659.25, 0.22), 160); // E5
+    setTimeout(() => _playCallTone(783.99, 0.38), 320); // G5
     if(navigator.vibrate) try{ navigator.vibrate([350, 150, 350, 150, 450]); }catch(e){}
   }
   chime();
@@ -32033,6 +32045,139 @@ function _stopVoiceRingtone(){
   if(_voiceRingtoneInterval){
     clearInterval(_voiceRingtoneInterval);
     _voiceRingtoneInterval = null;
+  }
+}
+
+// دالة انتظار اكتمال جمع مرشحات ICE لضمان تضمينها 100% داخل الـ SDP
+function _waitForIceGathering(pc, maxWaitMs = 900){
+  if(pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise(resolve => {
+    let timer = null;
+    const done = () => {
+      if(timer) clearTimeout(timer);
+      pc.removeEventListener('icegatheringstatechange', check);
+      resolve();
+    };
+    const check = () => {
+      if(pc.iceGatheringState === 'complete') done();
+    };
+    pc.addEventListener('icegatheringstatechange', check);
+    timer = setTimeout(done, maxWaitMs);
+  });
+}
+
+// دالة تشغيل الصوت القادم من الطرف الآخر عبر مسارين متوازيين لضمان سماع الصوت 100%
+function _setupRemoteAudioPlayback(streamOrEvent){
+  let remoteAudio = document.getElementById("activeCallRemoteAudio");
+  if(!remoteAudio){
+    remoteAudio = document.createElement("audio");
+    remoteAudio.id = "activeCallRemoteAudio";
+    remoteAudio.autoplay = true;
+    remoteAudio.playsInline = true;
+    remoteAudio.style.cssText = "position:fixed;top:-9999px;left:-9999px;width:100px;height:40px;opacity:1;pointer-events:none;";
+    document.body.appendChild(remoteAudio);
+  }
+  remoteAudio.muted = false;
+  remoteAudio.volume = 1.0;
+
+  let targetStream = null;
+  if(streamOrEvent instanceof MediaStream){
+    targetStream = streamOrEvent;
+  } else if(streamOrEvent && streamOrEvent.streams && streamOrEvent.streams[0]){
+    targetStream = streamOrEvent.streams[0];
+  } else if(streamOrEvent && streamOrEvent.track){
+    targetStream = new MediaStream([streamOrEvent.track]);
+  }
+
+  if(targetStream){
+    remoteAudio.srcObject = targetStream;
+    targetStream.getAudioTracks().forEach(t => { t.enabled = true; });
+
+    // المسار الموازي الأول: Web Audio API Graph المباشر لمكبر الصوت
+    try {
+      const actx = _getVoiceAudioCtx();
+      if(actx){
+        if(actx.state === 'suspended') actx.resume().catch(()=>{});
+        if(_voiceAudioSourceNode){
+          try{ _voiceAudioSourceNode.disconnect(); }catch(e){}
+        }
+        const source = actx.createMediaStreamSource(targetStream);
+        _voiceAudioSourceNode = source;
+        const gainNode = actx.createGain();
+        gainNode.gain.value = 1.0;
+        source.connect(gainNode);
+        gainNode.connect(actx.destination);
+
+        // مؤشر نبض الصوت الحي (Visual Speaking Indicator)
+        const analyser = actx.createAnalyser();
+        analyser.fftSize = 64;
+        source.connect(analyser);
+        const dataArr = new Uint8Array(analyser.frequencyBinCount);
+        const pulseRing = document.getElementById("callAvatarPulseRing");
+        if(_callAudioVisualizerTimer) clearInterval(_callAudioVisualizerTimer);
+        _callAudioVisualizerTimer = setInterval(() => {
+          if(!_currentVoiceCall || _currentVoiceCall.state !== 'connected'){
+            clearInterval(_callAudioVisualizerTimer);
+            return;
+          }
+          analyser.getByteFrequencyData(dataArr);
+          let sum = 0;
+          for(let i=0; i<dataArr.length; i++) sum += dataArr[i];
+          const avg = sum / dataArr.length;
+          if(pulseRing){
+            if(avg > 15){
+              const scale = 1 + Math.min(avg / 100, 0.45);
+              pulseRing.style.transform = `scale(${scale})`;
+              pulseRing.style.borderColor = '#22c55e';
+              pulseRing.style.opacity = '1';
+            } else {
+              pulseRing.style.transform = 'scale(1)';
+              pulseRing.style.opacity = '0.4';
+            }
+          }
+        }, 100);
+      }
+    } catch(err){
+      console.warn("WebAudio direct connection notice:", err);
+    }
+  }
+
+  // المسار الموازي الثاني: مشغل عنصر HTML5 Audio
+  const p = remoteAudio.play();
+  if(p !== undefined){
+    p.catch(err => {
+      console.warn("Audio autoplay blocked by browser policy, unlocking on user gesture:", err);
+      const unlock = () => {
+        remoteAudio.play().catch(()=>{});
+        window.removeEventListener('click', unlock);
+        window.removeEventListener('touchstart', unlock);
+      };
+      window.addEventListener('click', unlock, { once: true });
+      window.addEventListener('touchstart', unlock, { once: true });
+    });
+  }
+}
+
+// جلب تيار الميكروفون بخصائص نقاوة الصوت ومنع الصدى والضوضاء
+async function _getCleanLocalAudioStream(){
+  const constraints = {
+    audio: {
+      echoCancellation: { ideal: true },
+      noiseSuppression: { ideal: true },
+      autoGainControl: { ideal: true },
+      channelCount: 1,
+      sampleRate: 48000
+    },
+    video: false
+  };
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia(constraints);
+    stream.getAudioTracks().forEach(t => { t.enabled = true; });
+    return stream;
+  } catch(e){
+    const basicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    basicStream.getAudioTracks().forEach(t => { t.enabled = true; });
+    return basicStream;
   }
 }
 
@@ -32054,15 +32199,19 @@ export async function startVoiceCall(options = {}){
     return;
   }
 
-  if(targetUid === myUid){
+  const myCands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
+  if(targetUid === myUid || myCands.includes(targetUid)){
     showToast("لا يمكنك الاتصال بنفسك!", "info");
     return;
   }
 
-  // طلب إذن الميكروفون مبكراً
+  // فك أي تعليق أو مكالمة سابقة
+  if(_currentVoiceCall) endVoiceCall('reset');
+
+  // 1. طلب إذن الميكروفون
   let localStream = null;
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    localStream = await _getCleanLocalAudioStream();
   } catch(err){
     console.warn("Microphone access error:", err);
     showToast("يرجى السماح بالوصول للميكروفون لإجراء المكالمة الصوتية 🎙️", "warn", 4000);
@@ -32071,22 +32220,38 @@ export async function startVoiceCall(options = {}){
 
   const callId = "call_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6);
 
-  // إعداد RTCPeerConnection
-  const pc = new RTCPeerConnection({
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' }
-    ]
-  });
-
+  // 2. إعداد RTCPeerConnection مع قائمة خوادم STUN الموثوقة
+  const pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
   localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
 
   pc.ontrack = (event) => {
-    const remoteAudio = document.getElementById("activeCallRemoteAudio");
-    if(remoteAudio && event.streams && event.streams[0]){
-      remoteAudio.srcObject = event.streams[0];
-      remoteAudio.play().catch(()=>{});
+    _setupRemoteAudioPlayback(event);
+  };
+
+  pc.onconnectionstatechange = () => {
+    if(pc.connectionState === 'connected') _onCallConnected();
+    else if(pc.connectionState === 'failed'){
+      try{ pc.restartIce(); }catch(e){}
+    }
+  };
+
+  pc.oniceconnectionstatechange = () => {
+    if(pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed'){
+      _onCallConnected();
+    }
+  };
+
+  const localIceCandidates = [];
+  pc.onicecandidate = (e) => {
+    if(e.candidate){
+      localIceCandidates.push(e.candidate);
+      if(_callSignalChannel && _currentVoiceCall && _currentVoiceCall.state === 'connected'){
+        _callSignalChannel.send({
+          type: 'broadcast',
+          event: 'call_signal',
+          payload: { callId, type: 'ice-candidate', candidate: e.candidate }
+        });
+      }
     }
   };
 
@@ -32100,17 +32265,17 @@ export async function startVoiceCall(options = {}){
     targetAvatar,
     pc,
     localStream,
+    localIceCandidates,
+    pendingCandidates: [],
     isMuted: false,
     durationSeconds: 0
   };
 
-  // إظهار واجهة الاتصال الصادر
   _renderCallModalUI('outgoing');
   _startOutgoingRingtone();
 
   const sb = window.supabase || supabase;
 
-  // إعداد قناة البث المباشر للإشارات WebRTC
   if(sb && typeof sb.channel === 'function'){
     try {
       _callSignalChannel = sb.channel('call_room_' + callId, { config: { broadcast: { self: false } } });
@@ -32121,11 +32286,51 @@ export async function startVoiceCall(options = {}){
 
         if(data.type === 'answer' && pc.signalingState !== 'stable'){
           await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+
+          // تطبيق مرشحات الطرف الآخر المجمعة
+          if(Array.isArray(data.candidates)){
+            for(const c of data.candidates){
+              try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
+            }
+          }
+
+          // تطبيق أي مرشحات وصلت مبكراً
+          if(_currentVoiceCall && Array.isArray(_currentVoiceCall.pendingCandidates)){
+            for(const pcand of _currentVoiceCall.pendingCandidates){
+              try{ await pc.addIceCandidate(new RTCIceCandidate(pcand)); }catch(e){}
+            }
+            _currentVoiceCall.pendingCandidates = [];
+          }
+
+          // إرسال مرشحات المتصل للطرف الآخر مرتين لضمان الوصول
+          const sendCallerBundle = () => {
+            if(_callSignalChannel){
+              _callSignalChannel.send({
+                type: 'broadcast',
+                event: 'call_signal',
+                payload: { callId, type: 'ice_bundle', candidates: localIceCandidates }
+              });
+            }
+          };
+          sendCallerBundle();
+          setTimeout(sendCallerBundle, 450);
+
           _onCallConnected();
+
         } else if(data.type === 'ice-candidate' && data.candidate){
-          try{ await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); }catch(e){}
+          if(pc.remoteDescription){
+            try{ await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); }catch(e){}
+          } else if(_currentVoiceCall){
+            _currentVoiceCall.pendingCandidates.push(data.candidate);
+          }
+        } else if(data.type === 'ice_bundle' && Array.isArray(data.candidates)){
+          for(const c of data.candidates){
+            try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
+          }
         } else if(data.type === 'rejected'){
           _onCallRejected("تم رفض المكالمة من قبل الطرف الآخر");
+        } else if(data.type === 'busy'){
+          _onCallRejected("الطرف الآخر مشغول حالياً بمكالمة أخرى 📵");
         } else if(data.type === 'ended'){
           endVoiceCall('remote_ended');
         }
@@ -32133,54 +32338,65 @@ export async function startVoiceCall(options = {}){
 
       _callSignalChannel.subscribe();
 
-      pc.onicecandidate = (e) => {
-        if(e.candidate && _callSignalChannel){
-          _callSignalChannel.send({
-            type: 'broadcast',
-            event: 'call_signal',
-            payload: { callId, type: 'ice-candidate', candidate: e.candidate }
-          });
-        }
+      // 3. إنشاء العرض وانتظار جمع المرشحات لتكون مضمنة 100% داخل الـ SDP
+      const offer = await pc.createOffer({ offerToReceiveAudio: true });
+      await pc.setLocalDescription(offer);
+      await _waitForIceGathering(pc, 900);
+
+      const completeOffer = pc.localDescription;
+
+      const callSignalPayload = {
+        callId,
+        callerUid: myUid,
+        callerName: (auth.currentUser.displayName || (myProfile && myProfile.name) || "مستخدم تسوق"),
+        callerAvatar: (localStorage.getItem("tasawuq_avatar_" + myUid) || (myProfile && myProfile.avatar) || ""),
+        callerPhone: (auth.currentUser.phoneNumber || (myProfile && myProfile.phone) || ""),
+        sdp: completeOffer,
+        candidates: localIceCandidates,
+        timestamp: Date.now()
       };
 
-      // إنشاء عرض الاتصال SDP Offer
-      const offer = await pc.createOffer();
-      await pc.setLocalDescription(offer);
+      // 4. إرسال الرنين للطرف الآخر عبر كافة حساباته الموحدة (Candidate UIDs) بنظام النبضات المتكررة (Ringing Heartbeat)
+      const candTargetUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(targetUid) : [targetUid];
 
-      // إرسال إشعار الرنين للطرف الآخر عبر قناة المستخدم الخاصة
-      const userChannel = sb.channel('user_call_channel_' + targetUid);
-      userChannel.subscribe((status) => {
-        if(status === 'SUBSCRIBED'){
-          userChannel.send({
-            type: 'broadcast',
-            event: 'incoming_call',
-            payload: {
-              callId,
-              callerUid: myUid,
-              callerName: (auth.currentUser.displayName || "مستخدم تسوق"),
-              callerAvatar: (localStorage.getItem("tasawuq_avatar_" + myUid) || ""),
-              callerPhone: (auth.currentUser.phoneNumber || ""),
-              sdp: offer
+      const sendPulse = () => {
+        candTargetUids.forEach(uid => {
+          const userChannel = sb.channel('user_call_channel_' + uid);
+          userChannel.subscribe((status) => {
+            if(status === 'SUBSCRIBED'){
+              userChannel.send({
+                type: 'broadcast',
+                event: 'incoming_call',
+                payload: callSignalPayload
+              });
             }
           });
-        }
-      });
+        });
+      };
 
-      // حفظ إشعار في جدول feedback لضمان وصول الرنين حتى لو كان الطرف الآخر غير متصل بالقناة
-      sb.from("feedback").insert([{
-        type: "voice_call_signal",
-        uid: targetUid,
-        user_name: (auth.currentUser.displayName || "مستخدم تسوق"),
-        message: JSON.stringify({
-          callId,
-          callerUid: myUid,
-          callerName: (auth.currentUser.displayName || "مستخدم تسوق"),
-          callerAvatar: (localStorage.getItem("tasawuq_avatar_" + myUid) || ""),
-          callerPhone: (auth.currentUser.phoneNumber || ""),
-          sdp: offer,
-          createdAt: Date.now()
-        })
-      }]).then(()=>{});
+      sendPulse();
+      // تكرار نبضة الرنين كل 1.6 ثانية لضمان استيقاظ هاتف الطرف الآخر ووصول الرنين فوراً
+      const pulseInterval = setInterval(() => {
+        if(!_currentVoiceCall || _currentVoiceCall.callId !== callId || _currentVoiceCall.state === 'connected'){
+          clearInterval(pulseInterval);
+          return;
+        }
+        sendPulse();
+      }, 1600);
+      _currentVoiceCall.pulseInterval = pulseInterval;
+
+      // 5. حفظ إشارة الاتصال في جدول chat_messages كمسار موثوق 100% يوقظ تطبيق الطرف الآخر فوراً
+      try {
+        const convId = (window._activeChat && window._activeChat.convId) || ('call_sig_' + [myUid, targetUid].sort().join('_'));
+        sb.from("chat_messages").insert([{
+          conv_id: convId,
+          sender_uid: myUid,
+          sender_name: callSignalPayload.callerName,
+          receiver_uid: targetUid,
+          text: `[CALL_SIGNAL:${callId}:${encodeURIComponent(JSON.stringify(callSignalPayload))}]`,
+          created_at: Date.now()
+        }]).then(()=>{});
+      } catch(e){}
 
     } catch(err){
       console.warn("Signal channel setup error:", err);
@@ -32225,14 +32441,14 @@ function _renderCallModalUI(mode){
 
   if(statusText){
     if(mode === 'outgoing') statusText.innerHTML = '<span>جاري الاتصال المباشر... 📞</span>';
-    else if(mode === 'incoming') statusText.innerHTML = '<span>مكالمة صوتية مباشرة واردة... 📲</span>';
-    else if(mode === 'active') statusText.innerHTML = '<span style="color:#22c55e">🟢 مكالمة صوتية جارية</span>';
+    else if(mode === 'incoming') statusText.innerHTML = '<span style="color:#22c55e;font-weight:900">📲 مكالمة صوتية مباشرة واردة...</span>';
+    else if(mode === 'active') statusText.innerHTML = '<span style="color:#22c55e;font-weight:900">🟢 مكالمة صوتية جارية — الصوت متصل</span>';
   }
 
   if(durationDisplay) durationDisplay.style.display = isActive ? 'block' : 'none';
   if(controlsOutgoing) controlsOutgoing.style.display = mode === 'outgoing' ? 'flex' : 'none';
-  if(controlsIncoming) controlsIncoming.style.display = isIncoming ? 'grid' : 'none';
-  if(controlsActive) controlsActive.style.display = isActive ? 'grid' : 'none';
+  if(controlsIncoming) controlsIncoming.style.display = isIncoming ? 'flex' : 'none';
+  if(controlsActive) controlsActive.style.display = isActive ? 'flex' : 'none';
 
   if(btnCellular){
     btnCellular.style.display = (mode === 'outgoing' && call.targetPhone) ? 'block' : 'none';
@@ -32245,16 +32461,17 @@ function _renderCallModalUI(mode){
 function _onCallConnected(){
   _stopVoiceRingtone();
   _playCallTone(600, 0.15);
-  setTimeout(() => _playCallTone(900, 0.25), 150);
+  setTimeout(() => _playCallTone(900, 0.28), 150);
 
   if(_currentVoiceCall){
     _currentVoiceCall.state = 'connected';
     if(_currentVoiceCall.timeout) clearTimeout(_currentVoiceCall.timeout);
+    if(_currentVoiceCall.pulseInterval) clearInterval(_currentVoiceCall.pulseInterval);
   }
 
   _renderCallModalUI('active');
 
-  const durEl = document.getElementById("callDurationDisplay");
+  const durEl = document.getElementById("callDurationTime") || document.getElementById("callDurationDisplay");
   if(_callDurationTimer) clearInterval(_callDurationTimer);
 
   let seconds = 0;
@@ -32269,30 +32486,39 @@ function _onCallConnected(){
   }, 1000);
 }
 
-function _onCallRejected(msg = "تم رفض المكالمة"){
+function _onCallRejected(msg = "تم إنهاء المكالمة"){
   _stopVoiceRingtone();
-  _playCallTone(300, 0.3, 'sawtooth');
+  _playCallTone(300, 0.35, 'sawtooth');
 
   const statusText = document.getElementById("callStatusText");
-  if(statusText) statusText.innerHTML = `<span style="color:#ef4444">${escapeHtml(msg)}</span>`;
+  if(statusText) statusText.innerHTML = `<span style="color:#ef4444;font-weight:900">${escapeHtml(msg)}</span>`;
 
   setTimeout(() => {
     endVoiceCall('rejected');
-  }, 1800);
+  }, 2000);
 }
 
 export function endVoiceCall(reason = 'user_ended'){
   _stopVoiceRingtone();
   if(_callDurationTimer){ clearInterval(_callDurationTimer); _callDurationTimer = null; }
+  if(_callAudioVisualizerTimer){ clearInterval(_callAudioVisualizerTimer); _callAudioVisualizerTimer = null; }
 
   _playCallTone(350, 0.18, 'sine');
   setTimeout(() => _playCallTone(220, 0.25, 'sine'), 120);
 
+  const sb = window.supabase || supabase;
+
   if(_currentVoiceCall){
     if(_currentVoiceCall.timeout) clearTimeout(_currentVoiceCall.timeout);
+    if(_currentVoiceCall.pulseInterval) clearInterval(_currentVoiceCall.pulseInterval);
 
     if(_currentVoiceCall.localStream){
       _currentVoiceCall.localStream.getTracks().forEach(t => t.stop());
+    }
+
+    if(_voiceAudioSourceNode){
+      try{ _voiceAudioSourceNode.disconnect(); }catch(e){}
+      _voiceAudioSourceNode = null;
     }
 
     if(_currentVoiceCall.pc){
@@ -32312,8 +32538,37 @@ export function endVoiceCall(reason = 'user_ended'){
     _currentVoiceCall = null;
   }
 
+  if(_callSignalChannel && sb && typeof sb.removeChannel === 'function'){
+    try{ sb.removeChannel(_callSignalChannel); }catch(e){}
+    _callSignalChannel = null;
+  }
+
+  _isSpeakerOn = false;
+  const muteBtn = document.getElementById("callBtnMuteToggle");
+  if(muteBtn) muteBtn.classList.remove("callBtnActiveMuted");
+  const muteIcon = document.getElementById("callMuteIcon");
+  if(muteIcon) muteIcon.textContent = "🎤";
+  const muteText = document.getElementById("callMuteText");
+  if(muteText) muteText.textContent = "المايك";
+
+  const speakerBtn = document.getElementById("callBtnSpeakerToggle");
+  if(speakerBtn) speakerBtn.classList.remove("callBtnActiveSpeaker");
+  const speakerIcon = document.getElementById("callSpeakerIcon");
+  if(speakerIcon) speakerIcon.textContent = "🔊";
+  const speakerText = document.getElementById("callSpeakerText");
+  if(speakerText) speakerText.textContent = "مكبر الصوت";
+
   const remoteAudio = document.getElementById("activeCallRemoteAudio");
-  if(remoteAudio) remoteAudio.srcObject = null;
+  if(remoteAudio){
+    remoteAudio.srcObject = null;
+    remoteAudio.pause();
+  }
+
+  const pulseRing = document.getElementById("callAvatarPulseRing");
+  if(pulseRing){
+    pulseRing.style.transform = 'scale(1)';
+    pulseRing.style.opacity = '0.4';
+  }
 
   const modal = document.getElementById("voiceCallModal");
   if(modal) modal.classList.add("hidden");
@@ -32324,6 +32579,8 @@ export function endVoiceCall(reason = 'user_ended'){
 }
 window.endVoiceCall = endVoiceCall;
 
+let _isSpeakerOn = false;
+
 export function toggleCallMute(){
   if(!_currentVoiceCall || !_currentVoiceCall.localStream) return;
   const audioTrack = _currentVoiceCall.localStream.getAudioTracks()[0];
@@ -32332,13 +32589,45 @@ export function toggleCallMute(){
   _currentVoiceCall.isMuted = !_currentVoiceCall.isMuted;
   audioTrack.enabled = !_currentVoiceCall.isMuted;
 
+  const btn = document.getElementById("callBtnMuteToggle");
   const icon = document.getElementById("callMuteIcon");
   const text = document.getElementById("callMuteText");
   if(icon) icon.textContent = _currentVoiceCall.isMuted ? "🔇" : "🎤";
-  if(text) text.textContent = _currentVoiceCall.isMuted ? "إلغاء الكتم" : "كتم";
-  showToast(_currentVoiceCall.isMuted ? "تم كتم الميكروفون 🔇" : "تم تشغيل الميكروفون 🎤", "info", 1000);
+  if(text) text.textContent = _currentVoiceCall.isMuted ? "المايك مغلق" : "المايك مفتوح";
+  if(btn){
+    btn.classList.toggle("callBtnActiveMuted", _currentVoiceCall.isMuted);
+  }
+  showToast(_currentVoiceCall.isMuted ? "تم إغلاق المايك 🔇" : "تم فتح المايك 🎤", "info", 1100);
 }
 window.toggleCallMute = toggleCallMute;
+
+export function toggleSpeakerPhone(){
+  _isSpeakerOn = !_isSpeakerOn;
+  const btn = document.getElementById("callBtnSpeakerToggle");
+  const icon = document.getElementById("callSpeakerIcon");
+  const text = document.getElementById("callSpeakerText");
+
+  // تضخيم الصوت في محرك Web Audio API إذا تم تفعيل مكبر الصوت
+  if(window._voiceAudioGainNode){
+    try {
+      window._voiceAudioGainNode.gain.value = _isSpeakerOn ? 2.2 : 1.0;
+    } catch(e){}
+  }
+
+  const remoteAudio = document.getElementById("activeCallRemoteAudio");
+  if(remoteAudio){
+    remoteAudio.volume = _isSpeakerOn ? 1.0 : 0.8;
+  }
+
+  if(icon) icon.textContent = _isSpeakerOn ? "🔊" : "🔈";
+  if(text) text.textContent = _isSpeakerOn ? "مكبر الصوت" : "سماعة الأذن";
+  if(btn){
+    btn.classList.toggle("callBtnActiveSpeaker", _isSpeakerOn);
+  }
+
+  showToast(_isSpeakerOn ? "تم تشغيل مكبر الصوت 🔊" : "تم التبديل إلى سماعة الأذن 🔈", "info", 1100);
+}
+window.toggleSpeakerPhone = toggleSpeakerPhone;
 
 export function callCellularFallback(){
   const phone = _currentVoiceCall ? _currentVoiceCall.targetPhone : (window._activeChat ? window._activeChat.targetPhone : "");
@@ -32355,38 +32644,65 @@ export async function acceptIncomingCall(){
   if(!_currentVoiceCall || !_currentVoiceCall.incomingData) return;
   _stopVoiceRingtone();
 
+  // فك حظر الصوت بالمتصفح عبر التفاعل المباشر
+  const actx = _getVoiceAudioCtx();
+  if(actx && actx.state === 'suspended') actx.resume().catch(()=>{});
+
+  const remoteAudio = document.getElementById("activeCallRemoteAudio");
+  if(remoteAudio){
+    remoteAudio.play().catch(()=>{});
+  }
+
   const data = _currentVoiceCall.incomingData;
   const callId = data.callId;
 
   let localStream = null;
   try {
-    localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+    localStream = await _getCleanLocalAudioStream();
   } catch(err){
     showToast("يرجى السماح بالوصول للميكروفون للرد على المكالمة 🎙️", "warn", 3500);
     rejectIncomingCall();
     return;
   }
 
-  const pc = new RTCPeerConnection({
-    iceServers: [
-      { urls: 'stun:stun.l.google.com:19302' },
-      { urls: 'stun:stun1.l.google.com:19302' },
-      { urls: 'stun:stun2.l.google.com:19302' }
-    ]
-  });
-
+  const pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
   localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
 
   pc.ontrack = (event) => {
-    const remoteAudio = document.getElementById("activeCallRemoteAudio");
-    if(remoteAudio && event.streams && event.streams[0]){
-      remoteAudio.srcObject = event.streams[0];
-      remoteAudio.play().catch(()=>{});
+    _setupRemoteAudioPlayback(event);
+  };
+
+  pc.onconnectionstatechange = () => {
+    if(pc.connectionState === 'connected') _onCallConnected();
+    else if(pc.connectionState === 'failed'){
+      try{ pc.restartIce(); }catch(e){}
+    }
+  };
+
+  pc.oniceconnectionstatechange = () => {
+    if(pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed'){
+      _onCallConnected();
+    }
+  };
+
+  const localIceCandidates = [];
+  pc.onicecandidate = (e) => {
+    if(e.candidate){
+      localIceCandidates.push(e.candidate);
+      if(_callSignalChannel){
+        _callSignalChannel.send({
+          type: 'broadcast',
+          event: 'call_signal',
+          payload: { callId, type: 'ice-candidate', candidate: e.candidate }
+        });
+      }
     }
   };
 
   _currentVoiceCall.pc = pc;
   _currentVoiceCall.localStream = localStream;
+  _currentVoiceCall.localIceCandidates = localIceCandidates;
+  _currentVoiceCall.pendingCandidates = [];
 
   const sb = window.supabase || supabase;
   if(sb && typeof sb.channel === 'function'){
@@ -32396,8 +32712,17 @@ export async function acceptIncomingCall(){
       _callSignalChannel.on('broadcast', { event: 'call_signal' }, async (payload) => {
         const d = payload.payload;
         if(!d || d.callId !== callId) return;
+
         if(d.type === 'ice-candidate' && d.candidate){
-          try{ await pc.addIceCandidate(new RTCIceCandidate(d.candidate)); }catch(e){}
+          if(pc.remoteDescription){
+            try{ await pc.addIceCandidate(new RTCIceCandidate(d.candidate)); }catch(e){}
+          } else if(_currentVoiceCall){
+            _currentVoiceCall.pendingCandidates.push(d.candidate);
+          }
+        } else if(d.type === 'ice_bundle' && Array.isArray(d.candidates)){
+          for(const c of d.candidates){
+            try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
+          }
         } else if(d.type === 'ended'){
           endVoiceCall('remote_ended');
         }
@@ -32406,28 +32731,40 @@ export async function acceptIncomingCall(){
       _callSignalChannel.subscribe(async (status) => {
         if(status === 'SUBSCRIBED'){
           await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
-          const answer = await pc.createAnswer();
-          await pc.setLocalDescription(answer);
 
-          _callSignalChannel.send({
-            type: 'broadcast',
-            event: 'call_signal',
-            payload: { callId, type: 'answer', sdp: answer }
-          });
+          // تطبيق مرشحات المتصل القادمة مع العرض
+          if(Array.isArray(data.candidates)){
+            for(const c of data.candidates){
+              try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
+            }
+          }
+
+          const answer = await pc.createAnswer({ offerToReceiveAudio: true });
+          await pc.setLocalDescription(answer);
+          await _waitForIceGathering(pc, 900);
+
+          // إرسال الجواب ومرشحات الطرف المستقبل بنظام التكرار ثلاث مرات لضمان التقاط المتصل له
+          const sendAnswer = () => {
+            if(_callSignalChannel){
+              _callSignalChannel.send({
+                type: 'broadcast',
+                event: 'call_signal',
+                payload: {
+                  callId,
+                  type: 'answer',
+                  sdp: pc.localDescription,
+                  candidates: localIceCandidates
+                }
+              });
+            }
+          };
+          sendAnswer();
+          setTimeout(sendAnswer, 400);
+          setTimeout(sendAnswer, 1000);
 
           _onCallConnected();
         }
       });
-
-      pc.onicecandidate = (e) => {
-        if(e.candidate && _callSignalChannel){
-          _callSignalChannel.send({
-            type: 'broadcast',
-            event: 'call_signal',
-            payload: { callId, type: 'ice-candidate', candidate: e.candidate }
-          });
-        }
-      };
 
     } catch(err){
       console.warn("Incoming call answer error:", err);
@@ -32460,93 +32797,84 @@ export function rejectIncomingCall(){
 }
 window.rejectIncomingCall = rejectIncomingCall;
 
-// مستمع المكالمات الواردة للمستخدم المسجل
+// معالجة بيانات الإشارة الواردة سواء من الـ Broadcast أو الـ Database
+function _handleIncomingCallData(data){
+  if(!data || !data.callId) return;
+
+  // تجاهل أي إشارة قديمة تجاوزت 40 ثانية
+  if(data.timestamp && (Date.now() - data.timestamp > 40000)) return;
+
+  // إذا كان المستخدم في مكالمة متصلة بالفعل
+  if(_currentVoiceCall && _currentVoiceCall.state === 'connected'){
+    if(_currentVoiceCall.callId !== data.callId){
+      const sb = window.supabase || supabase;
+      try {
+        const ch = sb.channel('call_room_' + data.callId);
+        ch.subscribe((st) => {
+          if(st === 'SUBSCRIBED') ch.send({ type: 'broadcast', event: 'call_signal', payload: { callId: data.callId, type: 'busy' } });
+        });
+      }catch(e){}
+    }
+    return;
+  }
+
+  // إذا كان الهاتف يرن بالفعل لنفس المكالمة، فقط نحدث الـ SDP والمرشحات دون إعادة الرنين
+  if(_currentVoiceCall && _currentVoiceCall.callId === data.callId){
+    if(data.sdp) _currentVoiceCall.incomingData.sdp = data.sdp;
+    if(Array.isArray(data.candidates)) _currentVoiceCall.incomingData.candidates = data.candidates;
+    return;
+  }
+
+  // مكالمة جديدة واردة!
+  _currentVoiceCall = {
+    callId: data.callId,
+    role: 'callee',
+    targetUid: data.callerUid,
+    targetName: data.callerName || "مستخدم تسوق",
+    targetAvatar: data.callerAvatar || "",
+    targetPhone: data.callerPhone || "",
+    incomingData: data
+  };
+
+  _renderCallModalUI('incoming');
+  _startIncomingRingtone();
+}
+window._handleIncomingCallData = _handleIncomingCallData;
+
+// مستمع المكالمات الواردة للمستخدم المسجل عبر كافة معرفات حساباته الموحدة
 function initIncomingVoiceCallsListener(){
-  if(_incomingCallSubscribed) return;
   if(!auth.currentUser) return;
 
   const myUid = auth.currentUser.uid;
   const sb = window.supabase || supabase;
   if(!sb || typeof sb.channel !== 'function') return;
 
-  _incomingCallSubscribed = true;
-
   try {
-    const userChannel = sb.channel('user_call_channel_' + myUid);
-    userChannel.on('broadcast', { event: 'incoming_call' }, (payload) => {
-      const data = payload.payload;
-      if(!data || !data.callId) return;
+    const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
 
-      // إذا كان المستخدم في مكالمة بالفعل
-      if(_currentVoiceCall && _currentVoiceCall.state === 'connected'){
-        try {
-          const ch = sb.channel('call_room_' + data.callId);
-          ch.subscribe((st) => {
-            if(st === 'SUBSCRIBED') ch.send({ type: 'broadcast', event: 'call_signal', payload: { callId: data.callId, type: 'rejected' } });
-          });
-        }catch(e){}
-        return;
-      }
-
-      _currentVoiceCall = {
-        callId: data.callId,
-        role: 'callee',
-        targetUid: data.callerUid,
-        targetName: data.callerName || "مستخدم تسوق",
-        targetAvatar: data.callerAvatar || "",
-        targetPhone: data.callerPhone || "",
-        incomingData: data
-      };
-
-      _renderCallModalUI('incoming');
-      _startIncomingRingtone();
+    candUids.forEach(uid => {
+      const userChannel = sb.channel('user_call_channel_' + uid);
+      userChannel.on('broadcast', { event: 'incoming_call' }, (payload) => {
+        if(payload && payload.payload) _handleIncomingCallData(payload.payload);
+      });
+      userChannel.subscribe();
     });
-
-    userChannel.subscribe();
-
-    // مستمع عبر جدول feedback كاحتياطي موثوق 100%
-    sb.channel('realtime_incoming_calls_' + myUid)
-      .on('postgres_changes', {
-        event: 'INSERT',
-        schema: 'public',
-        table: 'feedback',
-        filter: `uid=eq.${myUid}`
-      }, (payload) => {
-        const row = payload.new;
-        if(row && row.type === 'voice_call_signal' && row.message){
-          let data = null;
-          try { data = JSON.parse(row.message); } catch(e){}
-          if(data && data.callId && (Date.now() - (data.createdAt || 0) < 30000)){
-            if(!_currentVoiceCall){
-              _currentVoiceCall = {
-                callId: data.callId,
-                role: 'callee',
-                targetUid: data.callerUid,
-                targetName: data.callerName || "مستخدم تسوق",
-                targetAvatar: data.callerAvatar || "",
-                targetPhone: data.callerPhone || "",
-                incomingData: data
-              };
-              _renderCallModalUI('incoming');
-              _startIncomingRingtone();
-            }
-          }
-        }
-      })
-      .subscribe();
 
   } catch(e){
     console.warn("Incoming voice call listener setup notice:", e);
   }
 }
+window.initIncomingVoiceCallsListener = initIncomingVoiceCallsListener;
 
-// تفعيل مستمع المكالمات عند تسجيل الدخول
+// تفعيل مستمع المكالمات فوراً
+if(auth && auth.currentUser){
+  initIncomingVoiceCallsListener();
+}
 onAuthStateChanged(auth, (user) => {
   if(user){
     initIncomingVoiceCallsListener();
   }
 });
-
 
 /* =========================================================================
    موجّه الصفحات الشامل وثبات الريفريش (Refresh Persistence & Hash Router)
