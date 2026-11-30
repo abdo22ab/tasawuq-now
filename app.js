@@ -10338,64 +10338,150 @@ window.submitRestaurantDirectOrder=async()=>{
 
     let walletDebitRes = null;
 
-    if(paymentMethod === "wallet"){
+      const doSubmitOrder = async (debitResult) => {
+    const store = allStores.find(s => s.id === cart.storeId);
+    const orderData = {
+      orderId: orderId,
+      orderNo: orderNum,
+      storeId: cart.storeId,
+      storeName: cart.storeName || (store?.name || "المطعم"),
+      storePhone: cart.storePhone || store?.callPhone || store?.phone || "",
+      customerUid: auth.currentUser ? auth.currentUser.uid : ("guest_" + Date.now()),
+      customerName: custName,
+      customerPhone: custPhone,
+      deliveryType: deliveryType,
+      deliveryAddress: address,
+      notes: notes,
+      items: cart.items.map(i => ({ postId: i.postId, title: i.title, price: i.price, qty: i.qty || 1, note: (i.note || '').trim() })),
+      totalPrice: totalToPay,
+      totalCount: cartTotalCount(),
+      paymentMethod: paymentMethod,
+      isPaid: paymentMethod === "wallet",
+      paidAmount: paymentMethod === "wallet" ? totalToPay : 0,
+      walletTxId: debitResult?.txId || null,
+      isRefunded: false,
+      status: 'pending',
+      prepMinutes: 0,
+      createdAt: Date.now(),
+      acceptedAt: null,
+      readyAt: null
+    };
 
-      if(!auth.currentUser){
+    await setDoc(doc(db, "feedback", orderId), {
+      id: orderId,
+      type: "restaurant_order",
+      uid: cart.storeId,
+      userName: orderData.customerName || (myProfile && myProfile.name) || auth.currentUser?.displayName || "زبون",
+      userPhone: orderData.customerPhone || (myProfile && myProfile.phone) || "",
+      message: JSON.stringify(orderData),
+      createdAt: Date.now()
+    });
 
-        showToast("⚠️ يرجى تسجيل الدخول أولاً للدفع من المحفظة الإلكترونية", "warn");
-
-        if(btn){btn.disabled=false;btn.textContent="🚀 إرسال الطلبية للكاشير مباشرة";}
-
-        authOverlay.classList.remove("hidden");
-
-        return;
-
+    if (window.supabase) {
+      try {
+        await window.supabase.from("feedback").insert([{
+          id: orderId,
+          type: "restaurant_order",
+          uid: cart.storeId,
+          user_name: orderData.customerName || (myProfile && myProfile.name) || auth.currentUser?.displayName || "زبون",
+          user_phone: orderData.customerPhone || (myProfile && myProfile.phone) || "",
+          message: JSON.stringify(orderData),
+          created_at: Date.now()
+        }]);
+      } catch (sbe) {
+        console.warn("Supabase restaurant order insert fallback:", sbe);
       }
-
-      const myWal = await getUserWallet(auth.currentUser.uid);
-
-      if(myWal.balance < totalToPay){
-
-        showToast(`⚠️ رصيدك (${myWal.balance.toFixed(2)} د.ل) لا يكفي لإتمام الطلب (${totalToPay} د.ل). يرجى شحن الرصيد أولاً أو اختيار الدفع كاش`, "warn", 5000);
-
-        if(btn){btn.disabled=false;btn.textContent="🚀 إرسال الطلبية للكاشير مباشرة";}
-
-        return;
-
-      }
-
-      walletDebitRes = await debitUserWallet(
-
-        auth.currentUser.uid,
-
-        totalToPay,
-
-        `دفع قيمة طلبية مطعم (${cart.storeName || "المطعم"})`,
-
-        {
-          storeId: cart.storeId,
-          storeName: cart.storeName || "المطعم",
-          txType: "order_payment",
-          orderNo: String(orderNum),
-          userPhone: (myProfile && myProfile.phone) || custPhone || "",
-          userName: (myProfile && myProfile.name) || custName || ""
-        }
-
-      );
-
-      if(!walletDebitRes || !walletDebitRes.ok){
-
-        showToast("❌ تعذر الخصم من المحفظة: " + (walletDebitRes?.error || "خطأ غير متوقع"), "error");
-
-        if(btn){btn.disabled=false;btn.textContent="🚀 إرسال الطلبية للكاشير مباشرة";}
-
-        return;
-
-      }
-
     }
 
-    const store=allStores.find(s=>s.id===cart.storeId);
+    try { localStorage.setItem('tasawuq_active_order_id', orderId); } catch (e) {}
+    try { saveFoodOrderToHistory(orderData); } catch (e) {}
+
+    const sentStoreId = cart.storeId;
+    if (restBroadcast) {
+      try {
+        restBroadcast.postMessage({
+          type: 'NEW_ORDER',
+          storeId: sentStoreId,
+          orderId: orderId,
+          order: orderData
+        });
+      } catch (e) {}
+    }
+
+    if (_rloStoreId && _rloStoreId === sentStoreId) {
+      refreshCashierOrders(false);
+    }
+
+    cart = { storeId: null, storeName: "", storePhone: "", items: [] };
+    saveCart(); updateCartUI(); renderCartUI();
+    closeOverlayDirect();
+    showToast("🎉 تم إرسال طلبيتك إلى كاشير المطعم بنجاح!", "success", 4000);
+    openOrderTracker(orderId);
+  };
+
+  if (paymentMethod === "wallet") {
+    if (!auth.currentUser) {
+      showToast("⚠️ يرجى تسجيل الدخول أولاً للدفع من المحفظة الإلكترونية", "warn");
+      if (btn) { btn.disabled = false; btn.textContent = "🚀 إرسال الطلبية للكاشير مباشرة"; }
+      authOverlay.classList.remove("hidden");
+      return;
+    }
+
+    const myWal = await getUserWallet(auth.currentUser.uid);
+    if (myWal.balance < totalToPay) {
+      showToast(`⚠️ رصيدك (${myWal.balance.toFixed(2)} د.ل) لا يكفي لإتمام الطلب (${totalToPay} د.ل). يرجى شحن الرصيد أولاً أو اختيار الدفع كاش`, "warn", 5000);
+      if (btn) { btn.disabled = false; btn.textContent = "🚀 إرسال الطلبية للكاشير مباشرة"; }
+      return;
+    }
+
+    // 🔐 فتح نافذة الرمز السري المصرفي لتأكيد دفع قيمة الطلبية
+    openWalletPinModal({
+      action: "order",
+      amount: totalToPay,
+      storeName: cart.storeName || "المطعم",
+      onCancel: () => {
+        if (btn) { btn.disabled = false; btn.textContent = "🚀 إرسال الطلبية للكاشير مباشرة"; }
+      },
+      onSuccess: async () => {
+        if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري خصم المحفظة وتأكيد الطلبية..."; }
+        try {
+          walletDebitRes = await debitUserWallet(
+            auth.currentUser.uid,
+            totalToPay,
+            `دفع قيمة طلبية مطعم (${cart.storeName || "المطعم"})`,
+            {
+              storeId: cart.storeId,
+              storeName: cart.storeName || "المطعم",
+              txType: "order_payment",
+              orderNo: String(orderNum),
+              userPhone: (myProfile && myProfile.phone) || custPhone || "",
+              userName: (myProfile && myProfile.name) || custName || ""
+            }
+          );
+
+          if (!walletDebitRes || !walletDebitRes.ok) {
+            showToast("❌ تعذر الخصم من المحفظة: " + (walletDebitRes?.error || "خطأ غير متوقع"), "error");
+            if (btn) { btn.disabled = false; btn.textContent = "🚀 إرسال الطلبية للكاشير مباشرة"; }
+            return;
+          }
+
+          await doSubmitOrder(walletDebitRes);
+        } catch (err) {
+          console.error("Order wallet payment error:", err);
+          showToast("خطأ أثناء معالجة الطلب: " + err.message, "error");
+          if (btn) { btn.disabled = false; btn.textContent = "🚀 إرسال الطلبية للكاشير مباشرة"; }
+        }
+      }
+    });
+    return;
+  }
+
+  // الدفع كاش
+  await doSubmitOrder(null);
+  return;
+
+  // Legacy fallback
+  const store = allStores.find(s => s.id === cart.storeId);
 
     const orderData={
 
@@ -21345,15 +21431,22 @@ export async function resolveUserWalletState(uid, meta = {}) {
   }
 
   if (isTargetAbdo) {
+    // 🛡️ توحيد وإلزام حساب الأدمن وصاحب الموقع على المعرف الأساسي دائماً مع اعتماد الأحدث زمناً
+    foundRows.sort((a, b) => b.updatedAt - a.updatedAt);
+    const latestRow = foundRows[0];
     const canonRow = foundRows.find(r => r.uid === abdoCanon);
-    if (canonRow) {
-      return { balance: canonRow.balance, updatedAt: canonRow.updatedAt, targetUid: abdoCanon, candUids };
+    const chosenBal = latestRow ? latestRow.balance : (canonRow ? canonRow.balance : 0);
+    const chosenTs = latestRow ? latestRow.updatedAt : (canonRow ? canonRow.updatedAt : Date.now());
+
+    // مزامنة الصف الأساسي إذا وجد اختلاف مع أحدث صف
+    if (canonRow && latestRow && canonRow.balance !== latestRow.balance && sb) {
+      sb.from("feedback").update({
+        message: JSON.stringify({ balance: chosenBal, updatedAt: chosenTs }),
+        updated_at: chosenTs
+      }).eq("id", "wallet_" + abdoCanon).then(() => {}).catch(() => {});
     }
-    const positiveRows = foundRows.filter(r => r.balance > 0).sort((a, b) => b.updatedAt - a.updatedAt);
-    if (positiveRows.length > 0) {
-      return { balance: positiveRows[0].balance, updatedAt: positiveRows[0].updatedAt, targetUid: abdoCanon, candUids };
-    }
-    return { balance: 0.00, updatedAt: Date.now(), targetUid: abdoCanon, candUids };
+
+    return { balance: chosenBal, updatedAt: chosenTs, targetUid: abdoCanon, candUids };
   }
 
   // لباقي المستخدمين: إعطاء الأولوية للمحفظة الموجبة حتى لا يطغى صف 0.00 قديم على الرصيد الفعلي
@@ -21576,7 +21669,17 @@ export async function transferWalletBalance(senderUid, recipientUid, amount, not
   amount = Math.max(0, Number(amount) || 0);
   if (amount <= 0 || isNaN(amount)) return { ok: false, error: "المبلغ غير صحيح" };
   if (!senderUid || !recipientUid) return { ok: false, error: "بيانات المرسل أو المستلم مفقودة" };
-  if (senderUid === recipientUid) return { ok: false, error: "لا يمكن تحويل الرصيد لنفس الحساب" };
+
+  // 1. تحديد المعرف الأساسي الصحيح والموحد للمرسل والمستلم لمنع تشتت الرصيد
+  const senderState = await resolveUserWalletState(senderUid);
+  const resolvedSenderUid = senderState.targetUid || senderUid;
+
+  const recipientState = await resolveUserWalletState(recipientUid);
+  const resolvedRecipientUid = recipientState.targetUid || recipientUid;
+
+  if (resolvedSenderUid === resolvedRecipientUid) {
+    return { ok: false, error: "لا يمكن تحويل الرصيد لنفس الحساب" };
+  }
 
   const sb = getSupabaseClient();
   if (!sb || typeof sb.rpc !== "function") {
@@ -21585,8 +21688,8 @@ export async function transferWalletBalance(senderUid, recipientUid, amount, not
 
   try {
     const { data: rpcRes, error: rpcErr } = await sb.rpc("user_transfer_wallet", {
-      p_sender_uid: senderUid,
-      p_recipient_uid: recipientUid,
+      p_sender_uid: resolvedSenderUid,
+      p_recipient_uid: resolvedRecipientUid,
       p_amount: amount,
       p_note: String(note || ""),
       p_sender_name: String(meta.senderName || ""),
@@ -21727,7 +21830,8 @@ export function setupUserWalletListener(uid) {
   refreshBalance();
 
   const prof = getMyProfile();
-  const targetUid = getCanonWalletUid(uid, auth.currentUser?.uid === uid ? auth.currentUser : null, auth.currentUser?.uid === uid ? prof : null);
+  const isAbdo = checkIsAbdoUser(uid) || (auth.currentUser && checkIsAbdoAccount(auth.currentUser, prof));
+  const targetUid = isAbdo ? getAbdoCanonWalletUid() : getCanonWalletUid(uid, auth.currentUser?.uid === uid ? auth.currentUser : null, auth.currentUser?.uid === uid ? prof : null);
   try {
     _walletUnsub = onSnapshot(doc(db, "feedback", "wallet_" + targetUid), () => {
       refreshBalance();
@@ -22969,8 +23073,19 @@ async function hashWalletPin(pin, uid) {
 
 export async function getStoredWalletPin(uid) {
   if (!uid) return null;
-  const localPin = localStorage.getItem("tasawuq_wallet_pin_" + uid);
-  if (localPin) return localPin;
+  const isAbdo = checkIsAbdoUser(uid);
+  const canonUid = isAbdo ? getAbdoCanonWalletUid() : uid;
+
+  const checkUids = [uid];
+  if (canonUid && !checkUids.includes(canonUid)) checkUids.push(canonUid);
+  if (isAbdo) {
+    getAbdoUids().forEach(u => { if (!checkUids.includes(u)) checkUids.push(u); });
+  }
+
+  for (const u of checkUids) {
+    const localPin = localStorage.getItem("tasawuq_wallet_pin_" + u);
+    if (localPin) return localPin;
+  }
 
   const prof = (typeof myProfile !== 'undefined' && myProfile) ? myProfile : null;
   if (prof && prof.wallet_pin) {
@@ -22981,10 +23096,11 @@ export async function getStoredWalletPin(uid) {
   const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
   if (sb) {
     try {
-      const { data } = await sb.from("feedback").select("message").eq("id", "pin_" + uid).maybeSingle();
-      if (data && data.message) {
-        try { localStorage.setItem("tasawuq_wallet_pin_" + uid, data.message); } catch(e){}
-        return data.message;
+      const pinDocIds = checkUids.map(u => "pin_" + u);
+      const { data } = await sb.from("feedback").select("message").in("id", pinDocIds).limit(1);
+      if (Array.isArray(data) && data[0] && data[0].message) {
+        try { localStorage.setItem("tasawuq_wallet_pin_" + uid, data[0].message); } catch(e){}
+        return data[0].message;
       }
     } catch (e) {}
   }
@@ -22993,23 +23109,31 @@ export async function getStoredWalletPin(uid) {
 
 export async function saveWalletPin(uid, pin) {
   if (!uid || !pin) return false;
-  const hashed = await hashWalletPin(pin, uid);
-  try { localStorage.setItem("tasawuq_wallet_pin_" + uid, hashed); } catch (e) {}
+  const isAbdo = checkIsAbdoUser(uid);
+  const canonUid = isAbdo ? getAbdoCanonWalletUid() : uid;
+
+  const hashedCanon = await hashWalletPin(pin, canonUid);
+  const hashedRaw = await hashWalletPin(pin, uid);
+
+  try { localStorage.setItem("tasawuq_wallet_pin_" + canonUid, hashedCanon); } catch (e) {}
+  try { localStorage.setItem("tasawuq_wallet_pin_" + uid, hashedRaw); } catch (e) {}
 
   if (typeof myProfile !== 'undefined' && myProfile) {
-    myProfile.wallet_pin = hashed;
+    myProfile.wallet_pin = hashedCanon;
   }
 
   const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
   if (sb) {
     try {
-      await sb.from("feedback").upsert({
-        id: "pin_" + uid,
-        type: "wallet_pin",
-        uid: uid,
-        message: hashed,
-        updated_at: Date.now()
-      }, { onConflict: "id" }).catch(() => {});
+      const upsertRows = [
+        { id: "pin_" + canonUid, type: "wallet_pin", uid: canonUid, message: hashedCanon, updated_at: Date.now() }
+      ];
+      if (canonUid !== uid) {
+        upsertRows.push({ id: "pin_" + uid, type: "wallet_pin", uid: uid, message: hashedRaw, updated_at: Date.now() });
+      }
+      for (const r of upsertRows) {
+        await sb.from("feedback").upsert(r, { onConflict: "id" }).catch(() => {});
+      }
     } catch (e) {}
   }
   return true;
@@ -23050,7 +23174,13 @@ window.openWalletPinModal = async function(options = {}) {
     if (heading) heading.textContent = "تعيين الرمز السري للمحفظة (6 أرقام)";
     if (subheading) subheading.textContent = "لحماية أموالك مثل المصارف، يرجى إنشاء رمز سري خاص بك لاستخدامه عند كل تحويل مالي.";
     if (setupBtn) {
-      setupBtn.textContent = (options.action === "manage") ? "💾 حفظ الرمز السري للمحفظة" : "💾 حفظ الرمز السري ومتابعة التحويل";
+      if (options.action === "manage") {
+        setupBtn.textContent = "💾 حفظ الرمز السري للمحفظة";
+      } else if (options.action === "order") {
+        setupBtn.textContent = "💾 حفظ الرمز السري وتأكيد الطلب";
+      } else {
+        setupBtn.textContent = "💾 حفظ الرمز السري ومتابعة التحويل";
+      }
     }
     const nInp = document.getElementById("wtPinNewInput");
     const cInp = document.getElementById("wtPinConfirmInput");
@@ -23063,7 +23193,10 @@ window.openWalletPinModal = async function(options = {}) {
     const summary = document.getElementById("wtPinTransferSummary");
     const vBtn = document.getElementById("btnSubmitVerifyPin");
     if (summary) {
-      if (options.amount) {
+      if (options.action === "order") {
+        summary.innerHTML = "أدخل الرمز السري المكون من 6 أرقام لتأكيد دفع <b>" + Number(options.amount).toFixed(2) + " د.ل</b> لمطعم <b>" + escapeHtml(options.storeName || "المطعم") + "</b>.";
+        if (vBtn) vBtn.textContent = "⚡ تأكيد الدفع وإرسال الطلب";
+      } else if (options.amount) {
         summary.innerHTML = "أدخل الرمز السري المكون من 6 أرقام لتأكيد تحويل <b>" + Number(options.amount).toFixed(2) + " د.ل</b> إلى <b>" + escapeHtml(options.recipientName || "المستلم") + "</b>.";
         if (vBtn) vBtn.textContent = "⚡ تأكيد وإرسال الرصيد الآن";
       } else {
@@ -23083,6 +23216,9 @@ window.openWalletPinModal = async function(options = {}) {
 window.closeWalletPinModal = function() {
   const modal = document.getElementById("walletPinModalOverlay");
   if (modal) modal.classList.add("hidden");
+  if (window._activePinModalContext && typeof window._activePinModalContext.onCancel === "function") {
+    try { window._activePinModalContext.onCancel(); } catch (e) {}
+  }
   window._activePinModalContext = null;
   window._pinResetSession = null;
 };
@@ -23169,10 +23305,19 @@ window.submitVerifyWalletPin = async function() {
     return;
   }
 
-  const storedHashed = await getStoredWalletPin(me.uid);
-  const enteredHashed = await hashWalletPin(entered, me.uid);
+  const isAbdo = checkIsAbdoUser(me.uid);
+  const canonUid = isAbdo ? getAbdoCanonWalletUid() : me.uid;
 
-  if (storedHashed && storedHashed === enteredHashed) {
+  const storedHashed = await getStoredWalletPin(me.uid);
+  const enteredHashedCanon = await hashWalletPin(entered, canonUid);
+  const enteredHashedRaw = await hashWalletPin(entered, me.uid);
+
+  const isMatch = (storedHashed && (storedHashed === enteredHashedCanon || storedHashed === enteredHashedRaw));
+
+  if (isMatch) {
+    if (canonUid !== me.uid && storedHashed === enteredHashedRaw) {
+      saveWalletPin(canonUid, entered).catch(() => {});
+    }
     // الرمز السري صحيح 100%!
     const ctx = window._activePinModalContext;
     if (ctx && ctx.action === "manage") {
@@ -23602,13 +23747,19 @@ window.submitWalletTransfer = async () => {
   const senderName = (senderProf && senderProf.name) || auth.currentUser.displayName || "مستخدم";
   const senderPhone = (senderProf && senderProf.phone) || "";
 
-  if (senderUid === recipientUid) {
+  // 1. استخراج المحفظة الأساسية للمرسل والمستلم
+  const curWal = await getUserWallet(senderUid);
+  const senderTargetUid = curWal.targetUid || senderUid;
+
+  const recipientWal = await getUserWallet(recipientUid);
+  const recipientTargetUid = recipientWal.targetUid || recipientUid;
+
+  if (senderTargetUid === recipientTargetUid) {
     callShowToast("⚠️ لا يمكنك تحويل رصيد لنفس الحساب", "warn");
     return;
   }
 
   // التحقق من كفاية الرصيد
-  const curWal = await getUserWallet(senderUid);
   if (curWal.balance < amount) {
     callShowToast(`⚠️ رصيدك المتاح (${curWal.balance.toFixed(2)} د.ل) لا يكفي لتحويل ${amount.toFixed(2)} د.ل`, "error", 5000);
     return;
@@ -23631,8 +23782,8 @@ window.submitWalletTransfer = async () => {
         }
 
         const transferRes = await transferFn(
-          senderUid,
-          recipientUid,
+          senderTargetUid,
+          recipientTargetUid,
           amount,
           note,
           {
@@ -25214,81 +25365,72 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
   const sb = window.supabase || supabase;
 
+    const _handleIncomingMsg = (msg, isLive = true) => {
+    const box = document.getElementById("chatMessagesBox");
+    if(!box || !window._activeChat) return;
+    if(!activeRoomIds.includes(msg.conv_id)) return;
+    if(msg.id && (box.querySelector('[data-msg-id="' + msg.id + '"]') || box.querySelector('[data-msg-key="id_' + msg.id + '"]'))) return;
+
+    const myUid2 = auth.currentUser ? auth.currentUser.uid : "";
+    const myCandBubble = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid2) : [myUid2];
+    const isMe = myCandBubble.includes(msg.sender_uid);
+
+    if(isMe){
+      const normText = (msg.text || '').trim();
+      const pTime = Number(msg.created_at) || 0;
+      const tempBubbles = box.querySelectorAll('[data-temp="1"]');
+      let matchedBubble = null;
+      for(let i = 0; i < tempBubbles.length; i++){
+        const tb = tempBubbles[i];
+        const tbText = (tb.getAttribute('data-msg-text') || '').trim();
+        const tbTime = Number(tb.getAttribute('data-created-at')) || 0;
+        if(tbText === normText && Math.abs(tbTime - pTime) < 25000){
+          matchedBubble = tb;
+          break;
+        }
+      }
+      if(matchedBubble){
+        matchedBubble.removeAttribute("data-temp");
+        matchedBubble.style.opacity = "1";
+        if(msg.id){
+          matchedBubble.setAttribute("data-msg-key", 'id_' + msg.id);
+          matchedBubble.setAttribute("data-msg-id", String(msg.id));
+          _attachBubbleEvents(matchedBubble);
+        }
+        const tEl = matchedBubble.querySelector(".chatTime");
+        if(tEl){
+          const msgTime = Number(msg.created_at) || Date.now();
+          tEl.innerHTML = '<span class="chatCheck sent" title="تم الإرسال">✓✓</span>' + new Date(msgTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        }
+        return;
+      }
+    }
+
+    const emptyNotice = box.querySelector(".reportsEmpty, div[style*='text-align:center']");
+    if(emptyNotice) box.innerHTML = "";
+
+    _appendBubble(box, msg, myUid2, !isMe);
+    if(!isMe && typeof playChatNotificationSound === 'function') playChatNotificationSound();
+    box.scrollTop = box.scrollHeight;
+
+    try {
+      const cKey = "tasawuq_chat_cache_" + convId;
+      const cur = JSON.parse(localStorage.getItem(cKey) || "[]");
+      cur.push(msg);
+      localStorage.setItem(cKey, JSON.stringify(cur.slice(-80)));
+    } catch(e){}
+  };
+
   _chatChannel = sb
-    .channel("chat:" + convId)
+    .channel("chat_room:" + convId)
+    .on("broadcast", { event: "new_msg" }, payload => {
+      // ⚡ استلام فوري لحظي عبر الـ WebSocket في أجزاء من الثانية (Sub-50ms)!
+      if (payload && payload.payload) _handleIncomingMsg(payload.payload, true);
+    })
     .on("postgres_changes",
       { event: "INSERT", schema: "public", table: "chat_messages" },
       payload => {
-        const box = document.getElementById("chatMessagesBox");
-        if(!box || !window._activeChat) return;
-        if(!activeRoomIds.includes(payload.new.conv_id)) return;
-
-        // 🔒 منع تكرار الرسائل نهائياً (Deduplication Guard)
-        if(payload.new.id && (box.querySelector(`[data-msg-id="${payload.new.id}"]`) || box.querySelector(`[data-msg-key="id_${payload.new.id}"]`))) return;
-
-        const myUid2 = auth.currentUser ? auth.currentUser.uid : "";
-        const myCandBubble = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid2) : [myUid2];
-        const isMe = myCandBubble.includes(payload.new.sender_uid);
-
-        if(isMe){
-          const normText = (payload.new.text || '').trim();
-          const pTime = Number(payload.new.created_at) || 0;
-
-          // نبحث بدقة عن الفقاعة المؤقتة التابعة لنفس النص فقط (تطابق نصي دقيق) لمنع سرقة فقاعات قديمة
-          const tempBubbles = box.querySelectorAll('[data-temp="1"]');
-          let matchedBubble = null;
-          for(let i = 0; i < tempBubbles.length; i++){
-            const tb = tempBubbles[i];
-            const tbText = (tb.getAttribute('data-msg-text') || '').trim();
-            const tbTime = Number(tb.getAttribute('data-created-at')) || 0;
-            if(tbText === normText && Math.abs(tbTime - pTime) < 25000){
-              matchedBubble = tb;
-              break;
-            }
-          }
-
-          if(matchedBubble){
-            matchedBubble.removeAttribute("data-temp");
-            matchedBubble.style.opacity = "1";
-            matchedBubble.style.transition = "";
-            matchedBubble.style.transform = "none";
-            if(payload.new.id){
-              matchedBubble.setAttribute("data-msg-key", 'id_' + payload.new.id);
-              matchedBubble.setAttribute("data-msg-id", String(payload.new.id));
-              _attachBubbleEvents(matchedBubble);
-            }
-            const tEl = matchedBubble.querySelector(".chatTime");
-            if(tEl){
-              const msgTime = Number(payload.new.created_at) || Date.now();
-              const timeStr = new Date(msgTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-              tEl.innerHTML = '<span class="chatCheck sent" title="تم الإرسال">✓✓</span>' + timeStr;
-            }
-            return; // ⛔ نخرج فوراً لمنع إضافة فقاعة ثانية
-          }
-        }
-
-        // لو موجودة مسبقاً بنفس المعرف لا نكررها أبداً
-        if(payload.new.id && (box.querySelector('[data-msg-id="' + payload.new.id + '"]') || box.querySelector('[data-msg-key="id_' + payload.new.id + '"]'))) return;
-
-        const emptyNotice = box.querySelector(".reportsEmpty, div[style*='text-align:center']");
-        if(emptyNotice) box.innerHTML = "";
-
-        _appendBubble(box, payload.new, myUid2, !isMe);
-        if(!isMe && typeof playChatNotificationSound === 'function') playChatNotificationSound();
-        box.scrollTop = box.scrollHeight;
-
-        try {
-
-          const cKey = "tasawuq_chat_cache_" + convId;
-
-          const cur = JSON.parse(localStorage.getItem(cKey) || "[]");
-
-          cur.push(payload.new);
-
-          localStorage.setItem(cKey, JSON.stringify(cur.slice(-80)));
-
-        } catch(e){}
-
+        if (payload && payload.new) _handleIncomingMsg(payload.new, true);
       })
 
     .on("postgres_changes",
@@ -25369,168 +25511,63 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
     .subscribe();
 
-  // فحص احتياطي سريع كل 1.5 ثانية لتحديث علامات القراءة الفورية
+    // ⚡ فحص احتياطي لحظي فائق السرعة كل ثانية واحدة لضمان عدم تأخر أي رسالة
+  let _lastKnownMsgTs = Date.now() - 60000;
+  let _lastReadCheckCounter = 0;
 
   _chatPollInterval = setInterval(async () => {
-
     if(!window._activeChat || window._activeChat.convId !== convId) {
-
       clearInterval(_chatPollInterval);
-
       return;
-
     }
-
     const box = document.getElementById("chatMessagesBox");
-
     if(!box) return;
 
     try {
-
+      // 1. جلب الرسائل الأحدث فورياً
       const { data: latestMsgs } = await sb
-
         .from("chat_messages")
-
         .select("*")
-
         .in("conv_id", activeRoomIds)
-
-        .order("created_at", { ascending: false })
-
-        .limit(10);
+        .gt("created_at", _lastKnownMsgTs)
+        .order("created_at", { ascending: true })
+        .limit(20);
 
       if(latestMsgs && latestMsgs.length > 0){
-
         const myUid2 = auth.currentUser ? auth.currentUser.uid : "";
-
         let hasNew = false;
+        latestMsgs.forEach(m => {
+          const mTs = Number(m.created_at) || 0;
+          if(mTs > _lastKnownMsgTs) _lastKnownMsgTs = mTs;
 
-        const rev = [...latestMsgs].reverse();
-
-        rev.forEach(m => {
           const k = (m.id ? 'id_' + m.id : '') || ('t_' + (m.created_at || '') + '_' + (m.sender_uid || ''));
-          const normText = (m.text || '').trim();
-          const mTime = Number(m.created_at) || 0;
+          const myCandBubble = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid2) : [myUid2];
+          const isMe = myCandBubble.includes(m.sender_uid);
 
-          // فحص ذكي: لا نربط الفقاعة المؤقتة إلا إذا تطابق النص تماماً وكان الفارق الزمني أقل من 20 ثانية (منع سرقة الرسائل القديمة نهائياً)
-          const tempBubbles = box.querySelectorAll('[data-temp="1"]');
-          let tempEl = null;
-          for(let i = 0; i < tempBubbles.length; i++){
-            const tb = tempBubbles[i];
-            const tbText = (tb.getAttribute('data-msg-text') || '').trim();
-            const tbTime = Number(tb.getAttribute('data-created-at')) || 0;
-            if(tbText === normText && Math.abs(mTime - tbTime) < 20000){
-              tempEl = tb;
-              break;
-            }
-          }
-
-          if (tempEl) {
-            tempEl.removeAttribute("data-temp");
-            tempEl.style.opacity = "1";
-            tempEl.setAttribute("data-msg-key", k);
-            if (m.id) tempEl.setAttribute("data-msg-id", m.id);
-            _attachBubbleEvents(tempEl);
-            const tEl = tempEl.querySelector(".chatTime");
-            if (tEl) {
-              const msgTime = Number(m.created_at) || Date.now();
-              const timeStr = new Date(msgTime).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-              tEl.innerHTML = '<span class="chatCheck sent" title="تم الإرسال">✓✓</span>' + timeStr;
-            }
-            return;
-          }
-
-          // إضافة الرسالة إذا لم تكن موجودة نهائياً في الواجهة
           if(!box.querySelector('[data-msg-key="' + k + '"]') && (!m.id || !box.querySelector('[data-msg-id="' + m.id + '"]'))){
-            if(_appendBubble(box, m, myUid2, false)){
+            if(_appendBubble(box, m, myUid2, !isMe)){
               hasNew = true;
+              if(!isMe && typeof playChatNotificationSound === 'function') playChatNotificationSound();
             }
           }
         });
-
         if(hasNew) box.scrollTop = box.scrollHeight;
-
       }
 
-      // فحص إذا قرأ الطرف الآخر الرسائل وتحديث الأسهم إلى زرقاء ✓✓
-
-      if(window._activeChat && window._activeChat.targetUid){
-
+      // 2. فحص قراءة الطرف الآخر كل 3 دورات
+      _lastReadCheckCounter++;
+      if(_lastReadCheckCounter % 3 === 0 && window._activeChat && window._activeChat.targetUid){
         const { data: convCheck } = await sb.from("chat_conversations").select("store_context").eq("conv_id", convId).maybeSingle();
-
         if(convCheck && convCheck.store_context && convCheck.store_context.read_by){
-
           const rt = Number(convCheck.store_context.read_by[window._activeChat.targetUid]) || 0;
-
           if(rt > (window._chatOtherReadTime || 0)){
-
             window._chatOtherReadTime = rt;
-
             _updateMessagesReadStatus(rt);
-
           }
-
         }
-
       }
-
-      // فحص الرسائل المحذوفة من الطرف الآخر وإزالتها
-
-      const visibleBubbles = box.querySelectorAll('.chatBubble[data-msg-id]');
-
-      if(visibleBubbles.length > 0){
-
-        const { data: allActive } = await sb
-
-          .from("chat_messages")
-
-          .select("id")
-
-          .in("conv_id", activeRoomIds);
-
-        if(allActive){
-
-          const activeSet = new Set(allActive.map(x => String(x.id)));
-
-          let removedAny = false;
-
-          visibleBubbles.forEach(b => {
-
-            const bId = b.getAttribute("data-msg-id");
-
-            if(bId && !activeSet.has(bId)){
-
-              removedAny = true;
-
-              b.remove();
-
-            }
-
-          });
-
-          if(removedAny && !box.querySelector(".chatBubble")){
-
-            box.innerHTML = `
-
-              <div style="text-align:center;padding:40px 20px;color:var(--muted)">
-
-                <div style="font-size:36px;margin-bottom:8px">💬</div>
-
-                <div style="font-weight:800;font-size:14px;color:var(--text);margin-bottom:4px">لا توجد رسائل سابقة</div>
-
-                <div style="font-size:12px">ابدأ المحادثة الآن واكتب رسالتك بالأسفل!</div>
-
-              </div>`;
-
-          }
-
-        }
-
-      }
-
-    }catch(e){}
-
-  }, 2500);
+    } catch(e){}
+  }, 1000);
 
 }
 
@@ -25654,8 +25691,45 @@ export async function sendUserChatMessage(){
 
     if(msgErr) throw msgErr;
 
-    // 🔔 إرسال إشعار فوري (Push Notification) لهاتف المستلم حتى لو كان هاتفه مقفلاً
+    // ⚡ 1. بث فوري لحظي داخل الغرفة عبر الـ WebSocket (يصل لشاشة الطرف الآخر في 20 ميلي ثانية)
+    try {
+      if (_chatChannel) {
+        _chatChannel.send({
+          type: "broadcast",
+          event: "new_msg",
+          payload: insertedMsg
+        });
+      }
+    } catch(e) {}
 
+    // 🔔 2. بث إشعار فوري مباشر للمستلم في أي مكان بالموقع (Sub-50ms)
+    try {
+      const recipientChannel = sb.channel("user_notify:" + canonicalTargetUid);
+      recipientChannel.subscribe((status) => {
+        if (status === "SUBSCRIBED") {
+          recipientChannel.send({
+            type: "broadcast",
+            event: "incoming_chat",
+            payload: {
+              ...insertedMsg,
+              sender_name: senderName
+            }
+          }).then(() => {
+            setTimeout(() => { try { sb.removeChannel(recipientChannel); } catch(e){} }, 1500);
+          });
+        }
+      });
+    } catch(e) {}
+
+    // 🔄 3. بث فوري محلي بين كافة التبويبات المفتوحة في نفس المتصفح
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        const bc = new BroadcastChannel('tasawuq_chat_live');
+        bc.postMessage({ type: 'NEW_CHAT_MSG', msg: insertedMsg });
+      }
+    } catch(e) {}
+
+    // 🔔 4. إرسال Push Notification فوري للمستلم
     dispatchChatPushNotification(activeChat.targetUid, senderName, text, convId);
 
     // حفظ الرسالة في الكاش المحلي فوراً للسرعة اللحظية
@@ -28166,129 +28240,145 @@ window.dispatchChatPushNotification = dispatchChatPushNotification;
 _chatPushUnsub = null;
 
 export function startChatPushRealtimeListener(myUid){
-
   if(!myUid) return;
 
   if(_chatPushUnsub){
-
     try{ _chatPushUnsub(); }catch(e){}
-
     _chatPushUnsub = null;
+  }
 
+  // 🔔 طلب إذن إشعارات الهاتف بنعومة عند أول لمسة للشاشة
+  if ("Notification" in window && Notification.permission === "default") {
+    const askOnce = () => {
+      document.removeEventListener("click", askOnce);
+      document.removeEventListener("touchstart", askOnce);
+      Notification.requestPermission().catch(() => {});
+    };
+    document.addEventListener("click", askOnce, { once: true });
+    document.addEventListener("touchstart", askOnce, { once: true });
   }
 
   const processedEventIds = new Set();
-
   const sb = window.supabase || supabase;
+  let _lastNotifPollTs = Date.now();
+
+  const _triggerNotification = (msg) => {
+    if(!msg || processedEventIds.has(msg.id)) return;
+    if(msg.id) processedEventIds.add(msg.id);
+
+    // فحص إشارة الاتصال
+    if(msg.text && typeof msg.text === 'string' && msg.text.startsWith('[CALL_SIGNAL:')){
+      try {
+        const raw = msg.text.slice(msg.text.indexOf(':') + 1);
+        const jsonPart = decodeURIComponent(raw.slice(raw.indexOf(':') + 1, -1));
+        const callData = JSON.parse(jsonPart);
+        if(typeof window._handleIncomingCallData === 'function'){
+          window._handleIncomingCallData(callData);
+        }
+      } catch(e){}
+      return;
+    }
+
+    const isActiveHere = window._activeChat && window._activeChat.convId === msg.conv_id && !document.hidden;
+    if(!isActiveHere){
+      // 1. صوت التنبيه الفوري
+      if(typeof playChatNotificationSound === 'function') playChatNotificationSound();
+
+      // 2. تحديث عداد الرسائل والشارات
+      if(typeof updateGlobalUnreadChatCount === 'function') updateGlobalUnreadChatCount();
+
+      if(typeof _onConversationUpdated === 'function'){
+        _onConversationUpdated({
+          conv_id: msg.conv_id,
+          last_message: msg.text || (msg.audio_url ? "🎙️ رسالة صوتية" : (msg.image_url ? "📷 صورة" : "رسالة جديدة")),
+          last_sender_uid: msg.sender_uid,
+          last_sender_name: msg.sender_name,
+          updated_at: Number(msg.created_at) || Date.now()
+        });
+      }
+
+      // 3. إشعار تفاعلي داخل التطبيق (Toast)
+      const senderTitle = msg.sender_name || 'رسالة جديدة';
+      const cleanBody = (msg.text || "وصلتك رسالة جديدة").replace('[صورة] ', '📷 صورة: ').slice(0, 70);
+      if(typeof showToast === 'function') {
+        showToast(`💬 ${senderTitle}: ${cleanBody}`, "info", 5000);
+      }
+
+      // 4. إشعار مباشر على شاشة الهاتف وشاشة القفل
+      showDeviceNotification(`💬 ${senderTitle}`, {
+        body: cleanBody,
+        icon: "/icon-192.png",
+        badge: "/icon-192.png",
+        vibrate: [200, 100, 200],
+        tag: "chat_" + msg.conv_id,
+        data: { url: window.location.origin + "/#chat-" + encodeURIComponent(msg.conv_id) }
+      });
+    }
+  };
 
   try {
-
     const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
-
     const channels = [];
 
+    // أ) الاستماع عبر قنوات البث الفوري المباشر (Broadcast) و Postgres Changes
     candUids.forEach(uid => {
-
       const channel = sb
-
-        .channel('chat_notifications:' + uid)
-
-        .on('postgres_changes', {
-
-          event: 'INSERT',
-
-          schema: 'public',
-
-          table: 'chat_messages',
-
-          filter: 'receiver_uid=eq.' + uid
-
-        }, payload => {
-
-          const msg = payload.new;
-
-          if(!msg || processedEventIds.has(msg.id)) return;
-
-          processedEventIds.add(msg.id);
-
-          // 📲 التقاط إشارة الاتصال الصوتي عبر قاعدة البيانات كمسار احتياطي فوري ومضمون 100%
-          if(msg.text && typeof msg.text === 'string' && msg.text.startsWith('[CALL_SIGNAL:')){
-            try {
-              const raw = msg.text.slice(msg.text.indexOf(':') + 1);
-              const jsonPart = decodeURIComponent(raw.slice(raw.indexOf(':') + 1, -1));
-              const callData = JSON.parse(jsonPart);
-              if(typeof window._handleIncomingCallData === 'function'){
-                window._handleIncomingCallData(callData);
-              }
-            } catch(e){
-              console.warn("Parse call signal notice:", e);
-            }
-            return;
-          }
-
-          const isActiveHere = window._activeChat && window._activeChat.convId === msg.conv_id && !document.hidden;
-
-          if(!isActiveHere){
-
-            // 1. تشغيل التنبيه الصوتي
-
-            if(typeof playChatNotificationSound === 'function') playChatNotificationSound();
-
-            // 2. تحديث عداد الرسائل
-
-            if(typeof updateGlobalUnreadChatCount === 'function') updateGlobalUnreadChatCount();
-
-            if(typeof _onConversationUpdated === 'function'){
-              _onConversationUpdated({
-                conv_id: msg.conv_id,
-                last_message: msg.text || (msg.audio_url ? "🎙️ رسالة صوتية" : (msg.image_url ? "📷 صورة" : "رسالة جديدة")),
-                last_sender_uid: msg.sender_uid,
-                last_sender_name: msg.sender_name,
-                updated_at: Number(msg.created_at) || Date.now()
-              });
-            }
-
-            // 3. عرض إشعار وتنبيه فوري داخل وخارج التطبيق
-            const title = `💬 ${msg.sender_name || 'رسالة جديدة'}`;
-            const body = (msg.text || "وصلتك رسالة جديدة").replace('[صورة] ', '📷 صورة: ').slice(0, 70);
-
-            // إشعار داخل التطبيق (Toast)
-            if(typeof showToast === 'function') {
-              showToast(`💬 ${msg.sender_name || 'رسالة جديدة'}: ${body}`, "info", 4500);
-            }
-
-            showDeviceNotification(title, {
-              body: body,
-              icon: "/icon-192.png",
-              badge: "/icon-192.png",
-              tag: "chat_" + msg.conv_id,
-              data: { url: window.location.origin + "?openChat=" + encodeURIComponent(msg.conv_id) }
-            });
-
-          }
-
+        .channel('user_notify:' + uid)
+        .on('broadcast', { event: 'incoming_chat' }, payload => {
+          if(payload && payload.payload) _triggerNotification(payload.payload);
         })
-
+        .on('postgres_changes', {
+          event: 'INSERT',
+          schema: 'public',
+          table: 'chat_messages',
+          filter: 'receiver_uid=eq.' + uid
+        }, payload => {
+          if(payload && payload.new) _triggerNotification(payload.new);
+        })
         .subscribe();
-
       channels.push(channel);
-
     });
 
+    // ب) الاستماع لرسائل التبويبات المتعددة عبر BroadcastChannel
+    let tabBc = null;
+    if(typeof BroadcastChannel !== 'undefined'){
+      try {
+        tabBc = new BroadcastChannel('tasawuq_chat_live');
+        tabBc.onmessage = (e) => {
+          if(e.data && e.data.type === 'NEW_CHAT_MSG' && e.data.msg){
+            const m = e.data.msg;
+            if(candUids.includes(m.receiver_uid)) _triggerNotification(m);
+          }
+        };
+      } catch(e){}
+    }
+
+    // ج) نبض احتياطي ذكي كل 3.5 ثانية لجلب أي رسائل واردة في الخلفية في حال انقطاع الـ WebSocket
+    const bgPollInterval = setInterval(async () => {
+      try {
+        const { data: newMsgs } = await sb
+          .from("chat_messages")
+          .select("*")
+          .in("receiver_uid", candUids)
+          .gt("created_at", _lastNotifPollTs)
+          .order("created_at", { ascending: false })
+          .limit(10);
+
+        if(newMsgs && newMsgs.length > 0){
+          _lastNotifPollTs = Math.max(...newMsgs.map(m => Number(m.created_at) || 0), _lastNotifPollTs);
+          newMsgs.forEach(m => _triggerNotification(m));
+        }
+      } catch(e){}
+    }, 3500);
+
     _chatPushUnsub = () => {
-
-      channels.forEach(ch => {
-        try { sb.removeChannel(ch); } catch(e){}
-      });
-
+      channels.forEach(ch => { try { sb.removeChannel(ch); } catch(e){} });
+      if(tabBc) { try { tabBc.close(); } catch(e){} }
+      clearInterval(bgPollInterval);
     };
-
   } catch(e){
-
     console.warn("startChatPushRealtimeListener error:", e);
-
   }
-
 }
 
 window.startChatPushRealtimeListener = startChatPushRealtimeListener;
