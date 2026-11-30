@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=244').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=247').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -1115,6 +1115,12 @@ window.openInbox = window.openInbox || function() {
 
       </button>
 
+    </div>
+
+    <div style="margin-top:10px;text-align:center">
+      <button type="button" onclick="openWalletPinModal({ action: 'manage' })" style="background:rgba(2,132,199,0.08);border:1px dashed #0284c7;color:#0284c7;font-size:12px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 14px;border-radius:20px;transition:background 0.15s ease">
+        <span>🔐</span> <span>الرمز السري للمحفظة</span>
+      </button>
     </div>
 
   </div>
@@ -2192,6 +2198,108 @@ window.openInbox = window.openInbox || function() {
 </div>
 
 <!-- ============================================ -->
+
+
+<!-- ============================================ -->
+<!-- نافذة الرمز السري المصرفي للمحفظة (Wallet PIN Modal) -->
+<!-- ============================================ -->
+<div id="walletPinModalOverlay" class="overlay hidden" style="z-index:12000;align-items:center" onclick="if(event.target===this)closeWalletPinModal()">
+  <div class="sheet" style="max-width:420px;max-height:90vh;overflow-y:auto;border-radius:18px;padding:20px 18px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;padding-bottom:10px;border-bottom:1px solid var(--border)">
+      <h3 style="margin:0;font-size:16px;display:flex;align-items:center;gap:8px">
+        <span style="font-size:20px">🔐</span>
+        <span id="wtPinModalTitle">أمان المحفظة (الرمز السري)</span>
+      </h3>
+      <button type="button" class="universalCloseBtn" onclick="closeWalletPinModal()" title="إغلاق">✕</button>
+    </div>
+
+    <!-- رسائل التنبيه والخطأ -->
+    <div id="wtPinAlertBox" style="display:none;margin-bottom:12px;padding:10px 12px;border-radius:10px;font-size:12.5px;font-weight:700"></div>
+
+    <!-- الحالة 1: تعيين الرمز السري لأول مرة (Setup PIN) -->
+    <div id="wtPinStepSetup" style="display:none">
+      <div style="text-align:center;margin-bottom:16px">
+        <div style="width:52px;height:52px;border-radius:50%;background:#e0f2fe;color:#0284c7;display:inline-flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:8px">🛡️</div>
+        <div style="font-size:14px;font-weight:900;margin-bottom:4px" id="wtPinSetupHeading">تعيين الرمز السري للمحفظة (6 أرقام)</div>
+        <div style="font-size:11.5px;color:var(--muted);line-height:1.5" id="wtPinSetupSubheading">لحماية أموالك مثل المصارف، يرجى إنشاء رمز سري خاص بك لاستخدامه عند كل تحويل مالي.</div>
+      </div>
+
+      <div class="field" style="margin-bottom:12px">
+        <label style="font-weight:800;font-size:12px;display:block;margin-bottom:6px">1. أدخل الرمز السري (6 أرقام):</label>
+        <div style="position:relative">
+          <input type="password" id="wtPinNewInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" style="width:100%;box-sizing:border-box;height:48px;padding:8px 40px 8px 12px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:22px;font-weight:900;text-align:center;letter-spacing:6px" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)">
+          <button type="button" onclick="togglePinVisibility('wtPinNewInput', this)" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);background:none;border:none;font-size:16px;cursor:pointer;color:var(--muted)">👁️</button>
+        </div>
+      </div>
+
+      <div class="field" style="margin-bottom:16px">
+        <label style="font-weight:800;font-size:12px;display:block;margin-bottom:6px">2. تأكيد الرمز السري (أعد كتابته):</label>
+        <div style="position:relative">
+          <input type="password" id="wtPinConfirmInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" style="width:100%;box-sizing:border-box;height:48px;padding:8px 40px 8px 12px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:22px;font-weight:900;text-align:center;letter-spacing:6px" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)">
+          <button type="button" onclick="togglePinVisibility('wtPinConfirmInput', this)" style="position:absolute;left:10px;top:50%;transform:translateY(-50%);background:none;border:none;font-size:16px;cursor:pointer;color:var(--muted)">👁️</button>
+        </div>
+      </div>
+
+      <button type="button" id="btnSubmitSetupPin" onclick="submitSetupWalletPin()" class="btnMain" style="background:#0284c7;color:#fff;font-weight:900;padding:12px;font-size:14.5px;width:100%">💾 حفظ الرمز السري ومتابعة التحويل</button>
+    </div>
+
+    <!-- الحالة 2: إدخال الرمز السري لتأكيد التحويل (Enter PIN) -->
+    <div id="wtPinStepEnter" style="display:none">
+      <div style="text-align:center;margin-bottom:16px">
+        <div style="width:52px;height:52px;border-radius:50%;background:#f0fdf4;color:#16a34a;display:inline-flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:8px">🔐</div>
+        <div style="font-size:14px;font-weight:900;margin-bottom:4px">تأكيد العملية بالرمز السري</div>
+        <div id="wtPinTransferSummary" style="font-size:12px;color:var(--muted);line-height:1.5">يرجى كتابة الرمز السري للمحفظة المكون من 6 أرقام لتأكيد التحويل.</div>
+      </div>
+
+      <div class="field" style="margin-bottom:14px">
+        <div style="position:relative">
+          <input type="password" id="wtPinVerifyInput" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" style="width:100%;box-sizing:border-box;height:50px;padding:8px 40px 8px 12px;border-radius:12px;border:2px solid #0284c7;background:var(--bg);color:var(--text);font-size:24px;font-weight:900;text-align:center;letter-spacing:8px" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6);if(this.value.length===6)submitVerifyWalletPin();">
+          <button type="button" onclick="togglePinVisibility('wtPinVerifyInput', this)" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);background:none;border:none;font-size:18px;cursor:pointer;color:var(--muted)">👁️</button>
+        </div>
+      </div>
+
+      <div style="text-align:center;margin-bottom:16px">
+        <button type="button" onclick="startForgotPinWhatsAppFlow()" style="background:none;border:none;color:#0284c7;font-size:12.5px;font-weight:800;cursor:pointer;text-decoration:underline">نسيت الرمز السري؟ 🔄 استعادة عبر واتساب</button>
+      </div>
+
+      <button type="button" id="btnSubmitVerifyPin" onclick="submitVerifyWalletPin()" class="btnMain" style="background:#16a34a;color:#fff;font-weight:900;padding:12px;font-size:15px;width:100%">⚡ تأكيد وإرسال الرصيد الآن</button>
+    </div>
+
+    <!-- الحالة 3: استعادة الرمز السري عبر كود الواتساب (Forgot PIN via WhatsApp OTP) -->
+    <div id="wtPinStepResetOtp" style="display:none">
+      <div style="text-align:center;margin-bottom:16px">
+        <div style="width:52px;height:52px;border-radius:50%;background:#dcfce7;color:#15803d;display:inline-flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:8px">💬</div>
+        <div style="font-size:14px;font-weight:900;margin-bottom:4px">استعادة الرمز السري عبر واتساب</div>
+        <div id="wtPinResetTargetPhoneDesc" style="font-size:12px;color:var(--muted);line-height:1.5">سنرسل كود تحقق سري من 4 أرقام إلى رقمك المسجل عبر الواتساب لتتمكن من تعيين رمز سري جديد.</div>
+      </div>
+
+      <!-- زر إرسال الكود إذا لم يُرسل بعد -->
+      <div id="wtPinSendOtpBtnBox" style="margin-bottom:14px">
+        <button type="button" id="btnSendPinResetOtp" onclick="sendPinResetWhatsAppOtp()" class="btnMain" style="background:#25D366;color:#fff;font-weight:900;padding:12px;font-size:14px;width:100%">📲 إرسال كود التحقق إلى واتساب</button>
+      </div>
+
+      <!-- حقل إدخال الكود بعد الإرسال -->
+      <div id="wtPinOtpInputBox" style="display:none;margin-bottom:14px">
+        <label style="font-weight:800;font-size:12px;display:block;margin-bottom:6px">أدخل كود التحقق المكون من 4 أرقام الواصل على الواتساب:</label>
+        <input type="text" id="wtPinResetOtpInput" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="••••" style="width:100%;box-sizing:border-box;height:48px;padding:8px 12px;border-radius:10px;border:1.5px solid #22c55e;background:var(--bg);color:var(--text);font-size:22px;font-weight:900;text-align:center;letter-spacing:6px" oninput="this.value=this.value.replace(/\D/g,'').slice(0,4);if(this.value.length===4)confirmPinResetOtp();">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px">
+          <button type="button" id="btnResendPinOtp" onclick="sendPinResetWhatsAppOtp()" style="background:none;border:none;color:#0284c7;font-size:11.5px;cursor:pointer;font-weight:700">إعادة إرسال الكود 🔄</button>
+          <a id="wtPinOpenWaDirect" href="#" target="_blank" style="font-size:11.5px;color:#16a34a;font-weight:800;text-decoration:none">فتح واتساب مباشرة ↗</a>
+        </div>
+      </div>
+
+      <button type="button" id="btnConfirmPinResetOtp" onclick="confirmPinResetOtp()" class="btnMain" style="display:none;background:#16a34a;color:#fff;font-weight:900;padding:12px;font-size:14.5px;width:100%">✅ التحقق من الكود وتعيين رمز جديد</button>
+
+      <div style="margin-top:12px;text-align:center">
+        <button type="button" class="btnGhost" onclick="showPinStep('enter')" style="background:transparent;color:var(--muted);font-size:12px">رجوع لإدخال الرمز السري</button>
+      </div>
+    </div>
+
+    <div style="margin-top:12px;text-align:center">
+      <button type="button" class="btnGhost" style="background:transparent;color:var(--muted);font-size:12px" onclick="closeWalletPinModal()">إلغاء</button>
+    </div>
+  </div>
+</div>
 
 <!-- نافذة شحن المحفظة الإلكترونية (Recharge Modal) -->
 
@@ -3849,7 +3957,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=269"></script>
+<script type="module" src="app.js?v=272"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
