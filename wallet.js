@@ -1616,6 +1616,57 @@ export async function updateCartWalletBalance() {
   }
 }
 
+
+// 5. تحويل رصيد آمن وذري بين المستخدمين (P2P Wallet Transfer)
+export async function transferWalletBalance(senderUid, recipientUid, amount, note = "", meta = {}) {
+  if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
+  amount = Math.max(0, Number(amount) || 0);
+  if (amount <= 0 || isNaN(amount)) return { ok: false, error: "المبلغ غير صحيح" };
+  if (!senderUid || !recipientUid) return { ok: false, error: "بيانات المرسل أو المستلم مفقودة" };
+  if (senderUid === recipientUid) return { ok: false, error: "لا يمكن تحويل الرصيد لنفس الحساب" };
+
+  const sb = getSupabaseClient();
+  if (!sb || typeof sb.rpc !== "function") {
+    return { ok: false, error: "خدمة التحويل المالي غير متصلة حالياً" };
+  }
+
+  try {
+    const { data: rpcRes, error: rpcErr } = await sb.rpc("user_transfer_wallet", {
+      p_sender_uid: senderUid,
+      p_recipient_uid: recipientUid,
+      p_amount: amount,
+      p_note: String(note || ""),
+      p_sender_name: String(meta.senderName || ""),
+      p_sender_phone: String(meta.senderPhone || ""),
+      p_recipient_name: String(meta.recipientName || ""),
+      p_recipient_phone: String(meta.recipientPhone || "")
+    });
+
+    if (rpcErr) {
+      console.error("user_transfer_wallet RPC error:", rpcErr);
+      return { ok: false, error: rpcErr.message || "تعذر إتمام التحويل في الخادم" };
+    }
+
+    if (rpcRes && rpcRes.ok) {
+      const finalBal = Number(rpcRes.balance);
+      updateWalletUI(finalBal);
+      return {
+        ok: true,
+        balance: finalBal,
+        oldBalance: rpcRes.oldBalance,
+        recipientBalance: rpcRes.recipientBalance,
+        txId: rpcRes.txId
+      };
+    }
+
+    return { ok: false, error: (rpcRes && rpcRes.error) || "فشل التحويل" };
+  } catch (err) {
+    console.error("transferWalletBalance error:", err);
+    return { ok: false, error: err.message || "خطأ غير متوقع أثناء التحويل" };
+  }
+}
+
+window.transferWalletBalance = transferWalletBalance;
 window.resolveUserWalletState = resolveUserWalletState;
 window.getUserWallet = getUserWallet;
 window.refundOrderToWallet = refundOrderToWallet;
