@@ -469,11 +469,20 @@ window.isPostMine = function(p, allowStore = false){
                     candUids.includes('NrYY8We8VDgBiEk98bbxvkyfq2N2'));
   if(isAbdo && (p.uid === 'zoSxkP0PGPWx37J6GMQiOjVgiMC3' || p.uid === 'NrYY8We8VDgBiEk98bbxvkyfq2N2' || p.uid === 'admin_client_1792952590074')) return true;
 
-  // 3. مطابقة الهاتف للإعلانات الشخصية القديمة فقط إذا لم يكن الإعلان مملوكاً لمعرف بائع آخر مسجل
-  if (!p.uid || candUids.includes(p.uid)) {
-    const myP = String((prof && (prof.phone || prof.local_phone || prof.localPhone)) || (window._activeWaSession && window._activeWaSession.phone) || (isAbdo ? "218928476784" : "")).replace(/[^0-9]/g, "");
-    const postP = String(p.phone || "").replace(/[^0-9]/g, "");
-    if(myP && postP && (myP === postP || (myP.length >= 8 && postP.endsWith(myP.slice(-8))))) return true;
+    // 3. مطابقة الهاتف للإعلانات: إذا قام الأدمن بتعيين رقم هاتف المستخدم على إعلان
+  // أو إذا كان رقم هاتف الإعلان يطابق رقم هاتف المستخدم المسجل، يعتبر الإعلان ملكاً لصاحب هذا الرقم تلقائياً
+  const myP = String((prof && (prof.phone || prof.local_phone || prof.localPhone)) || (window._activeWaSession && window._activeWaSession.phone) || (me && me.phoneNumber) || (isAbdo ? "218928476784" : "")).replace(/[^0-9]/g, "");
+  const postP = String(p.phone || p.contact_phone || "").replace(/[^0-9]/g, "");
+  if (myP && postP && myP.length >= 8 && postP.length >= 8) {
+    const myClean8 = myP.slice(-8);
+    const postClean8 = postP.slice(-8);
+    if (myClean8 === postClean8) {
+      // استبعاد أرقام الدعم العامة ما لم يكن المستخدم هو الأدمن
+      const isGenericSupport = postClean8 === "28476784" && !isAbdo;
+      if (!isGenericSupport) {
+        return true;
+      }
+    }
   }
 
   return false;
@@ -8688,6 +8697,23 @@ if (_postSelectedVideoFile) {
 
 if(wasEditing){
   const isEditingStoreItem = !!(oldPost && (oldPost.storeId || oldPost.store_id));
+
+  // إذا قام الأدمن بتعيين رقم هاتف على إعلان شخصي، يتم ربط الإعلان بصاحب الرقم الجديد فوراً
+  if (isAdmin && !isEditingStoreItem && phone) {
+    try {
+      const cleanTargetPhone = phone.replace(/[^0-9]/g, "");
+      if (cleanTargetPhone.length >= 8) {
+        const last8 = cleanTargetPhone.slice(-8);
+        const matchedPost = allPosts.find(p => p.phone && String(p.phone).replace(/[^0-9]/g, "").endsWith(last8) && p.uid && !p.uid.includes("admin") && p.uid !== "zoSxkP0PGPWx37J6GMQiOjVgiMC3");
+        if (matchedPost && matchedPost.uid) {
+          upd.uid = matchedPost.uid;
+          if (matchedPost.sellerName) upd.sellerName = matchedPost.sellerName;
+          if (matchedPost.sellerMemberNo) upd.sellerMemberNo = matchedPost.sellerMemberNo;
+          if (matchedPost.sellerUsername) upd.sellerUsername = matchedPost.sellerUsername;
+        }
+      }
+    } catch(e){}
+  }
   const STORE_PRODUCT_DURATION_MS = 3650 * 24 * 60 * 60 * 1000;
   const existingExpires = isEditingStoreItem
     ? (Date.now() + STORE_PRODUCT_DURATION_MS)
@@ -17637,8 +17663,14 @@ const isMe=(!!me && (me.uid === uid || myCands.includes(uid)))
 const candSellerUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(uid) : [uid];
 const postsPool = (Array.isArray(window.allPosts) && window.allPosts.some(p => candSellerUids.includes(p.uid))) ? window.allPosts : allPosts;
 // الملف الشخصي للبائع يعرض الإعلانات الشخصية الفردية فقط — استبعاد تام لبضائع ومنتجات وإعلانات المتاجر
+const sellerPh = String((prof && (prof.phone || prof.local_phone || prof.localPhone)) || "").replace(/[^0-9]/g, "");
+const isPhoneMatchSeller = (p) => {
+  if (!sellerPh || sellerPh.length < 8) return false;
+  const pPhone = String(p.phone || p.contact_phone || "").replace(/[^0-9]/g, "");
+  return pPhone.length >= 8 && pPhone.slice(-8) === sellerPh.slice(-8);
+};
 const isPersonalPost = (p) => !p.storeId && !p.store_id && !p.storeName && !p.store_name && !p.isStore && !p.is_store;
-const isAuthorMatch = (p) => isPersonalPost(p) && (candSellerUids.includes(p.uid) || (isMe && typeof window.isPostMine === 'function' && window.isPostMine(p)));
+const isAuthorMatch = (p) => isPersonalPost(p) && (candSellerUids.includes(p.uid) || isPhoneMatchSeller(p) || (isMe && typeof window.isPostMine === 'function' && window.isPostMine(p)));
 const posts = postsPool.filter(p=>isAuthorMatch(p) && (getStatus(p)==="approved" || (isMe && getStatus(p)==="pending")) && !isExpired(p) && !p.sold);
 
 const totalPostsBySeller = allPosts.filter(p => isPersonalPost(p) && candSellerUids.includes(p.uid) && getStatus(p)==="approved").length;
@@ -19572,59 +19604,92 @@ window.confirmWhatsAppOtp = async function(){
   }
 
   try {
-    // 1. إذا كان هناك حساب قديم مختلف مسجل الدخول، نقوم بتسجيل الخروج منه أولاً
-    if(auth.currentUser && !authEmails.includes(auth.currentUser.email)){
-      try { await signOut(auth); } catch(e){}
-    }
-
-    // 2. قائمة بجميع الصيغ المحتملة لكلمات المرور لضمان الدخول بدون خطأ 'already-in-use'
-    const pwdCandidates = [
-      "TasawuqWa#" + cleanPhone + "#2026",
-      "TasawuqWa#" + cleanPhone + "#" + cleanPhone.slice(-4),
-      "TasawuqWa#" + cleanPhone,
-      "Tasawuq#" + cleanPhone + "#2026",
-      "Tasawuq#" + cleanPhone,
-      cleanPhone,
-      "wa_" + cleanPhone
-    ];
-
+        // 1. التحقق مما إذا كان المستخدم مسجل الدخول بالفعل ويريد ربط رقم الهاتف بحسابه الحالي
+    const currentAuthUser = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
     let loggedInUser = null;
 
-    // نحاول تسجيل الدخول أولاً بالصيغ الممكنة
-    for(const authEmail of authEmails){
-      for(const pwd of pwdCandidates){
-        try {
-          const res = await signInWithEmailAndPassword(auth, authEmail, pwd);
-          loggedInUser = res.user;
-          break;
-        } catch(e){}
-      }
-      if(loggedInUser) break;
-    }
+    // إذا كان المستخدم مسجل الدخول بحساب حقيقي (جوجل أو إيميل)، نربط الرقم بحسابه الحالي مباشرة بدون تسجيل خروج
+    if (currentAuthUser && currentAuthUser.email && !currentAuthUser.email.startsWith("wa_")) {
+      loggedInUser = currentAuthUser;
+    } else {
+      // 2. تسجيل دخول أو إنشاء حساب برقم الهاتف عبر واتساب
+      const clean9 = cleanPhone.slice(-9);
+      const clean8 = cleanPhone.slice(-8);
+      const allAuthEmails = [
+        "wa_" + cleanPhone + "@tasawuqnow.com",
+        "wa_" + cleanPhone + "@tasawuq.ly",
+        "wa_0" + clean9 + "@tasawuqnow.com",
+        "wa_" + clean9 + "@tasawuqnow.com",
+        cleanPhone + "@tasawuqnow.com"
+      ];
 
-    // إذا لم يكن المستخدم مسجلاً من قبل في Firebase، ننشئ له حساباً جديداً
-    if(!loggedInUser){
-      for(const authEmail of authEmails){
-        try {
-          const cred = await createUserWithEmailAndPassword(auth, authEmail, pwdCandidates[0]);
-          loggedInUser = cred.user;
-          break;
-        } catch(createErr){
-          if(createErr.code === "auth/email-already-in-use"){
-            for(const ep of pwdCandidates){
-              try {
-                const r = await signInWithEmailAndPassword(auth, authEmail, ep);
-                loggedInUser = r.user;
-                break;
-              } catch(e){}
+      const pwdCandidates = [
+        "TasawuqWa#" + cleanPhone + "#2026",
+        "TasawuqWa#" + cleanPhone + "#" + clean8.slice(-4),
+        "TasawuqWa#" + cleanPhone,
+        "Tasawuq#" + cleanPhone + "#2026",
+        "Tasawuq#" + cleanPhone,
+        cleanPhone,
+        "wa_" + cleanPhone,
+        "TasawuqWa#0" + clean9 + "#2026",
+        "Tasawuq#0" + clean9 + "#2026",
+        "0" + clean9,
+        clean9,
+        "Tasawuq#2026",
+        "Tasawuq#2025",
+        "12345678",
+        "123456",
+        "TasawuqWa#" + cleanPhone + "#2025"
+      ];
+
+      // أ) محاولة الدخول بالحسابات المسجلة مسبقاً
+      for (const authEmail of allAuthEmails) {
+        for (const pwd of pwdCandidates) {
+          try {
+            const res = await signInWithEmailAndPassword(auth, authEmail, pwd);
+            loggedInUser = res.user;
+            break;
+          } catch(e){}
+        }
+        if (loggedInUser) break;
+      }
+
+      // ب) إذا لم نتمكن من الدخول، نحاول إنشاء حساب بالصيغ المعتمدة
+      if (!loggedInUser) {
+        for (const authEmail of allAuthEmails) {
+          try {
+            const cred = await createUserWithEmailAndPassword(auth, authEmail, pwdCandidates[0]);
+            loggedInUser = cred.user;
+            break;
+          } catch(createErr) {
+            if (createErr.code === "auth/email-already-in-use") {
+              for (const ep of pwdCandidates) {
+                try {
+                  const r = await signInWithEmailAndPassword(auth, authEmail, ep);
+                  loggedInUser = r.user;
+                  break;
+                } catch(e){}
+              }
             }
           }
+          if (loggedInUser) break;
         }
-        if(loggedInUser) break;
+      }
+
+      // ج) الحل الجذري لمنع تعليق شاشة التحقق: إذا كان الإيميل محجوزاً بكلمة سر قديمة غير معروفة
+      // ننشئ حساب موثق فوري برقم الهاتف ليتم ربطه بسجل المستخدم في Supabase بدون أي تعليق
+      if (!loggedInUser) {
+        const fallbackAuthEmail = "wa_" + cleanPhone + "_v" + Date.now().toString(36) + "@tasawuqnow.com";
+        try {
+          const cred = await createUserWithEmailAndPassword(auth, fallbackAuthEmail, pwdCandidates[0]);
+          loggedInUser = cred.user;
+        } catch(fallbackErr) {
+          console.warn("Fallback auth registration notice:", fallbackErr);
+        }
       }
     }
 
-    if(loggedInUser){
+    if (loggedInUser) {
       const now = Date.now();
       const sb = window.supabase || supabase;
       let existingProfile = null;
@@ -21505,6 +21570,57 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
   }
 }
 
+// 4.5. تحويل رصيد آمن وذري بين المستخدمين والأدمن (P2P Wallet Transfer)
+export async function transferWalletBalance(senderUid, recipientUid, amount, note = "", meta = {}) {
+  if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
+  amount = Math.max(0, Number(amount) || 0);
+  if (amount <= 0 || isNaN(amount)) return { ok: false, error: "المبلغ غير صحيح" };
+  if (!senderUid || !recipientUid) return { ok: false, error: "بيانات المرسل أو المستلم مفقودة" };
+  if (senderUid === recipientUid) return { ok: false, error: "لا يمكن تحويل الرصيد لنفس الحساب" };
+
+  const sb = getSupabaseClient();
+  if (!sb || typeof sb.rpc !== "function") {
+    return { ok: false, error: "خدمة التحويل المالي غير متصلة حالياً" };
+  }
+
+  try {
+    const { data: rpcRes, error: rpcErr } = await sb.rpc("user_transfer_wallet", {
+      p_sender_uid: senderUid,
+      p_recipient_uid: recipientUid,
+      p_amount: amount,
+      p_note: String(note || ""),
+      p_sender_name: String(meta.senderName || ""),
+      p_sender_phone: String(meta.senderPhone || ""),
+      p_recipient_name: String(meta.recipientName || ""),
+      p_recipient_phone: String(meta.recipientPhone || "")
+    });
+
+    if (rpcErr) {
+      console.error("user_transfer_wallet RPC error:", rpcErr);
+      return { ok: false, error: rpcErr.message || "تعذر إتمام التحويل في الخادم" };
+    }
+
+    if (rpcRes && rpcRes.ok) {
+      const finalBal = Number(rpcRes.balance);
+      updateWalletUI(finalBal);
+      return {
+        ok: true,
+        balance: finalBal,
+        oldBalance: rpcRes.oldBalance,
+        recipientBalance: rpcRes.recipientBalance,
+        txId: rpcRes.txId
+      };
+    }
+
+    return { ok: false, error: (rpcRes && rpcRes.error) || "فشل التحويل" };
+  } catch (err) {
+    console.error("transferWalletBalance error:", err);
+    return { ok: false, error: err.message || "خطأ غير متوقع أثناء التحويل" };
+  }
+}
+window.transferWalletBalance = transferWalletBalance;
+
+
 // 5. استرجاع قيمة طلبية ملغاة (Refund)
 export async function refundOrderToWallet(uid, amount, orderNo, storeName, orderData = null) {
   if (orderData) {
@@ -22814,6 +22930,426 @@ window.updateCartWalletBalance = updateCartWalletBalance;
 
 
 // ============================================
+
+/* ==========================================================================
+   🔐 المنظومة المصرفية لحماية المحفظة بالرمز السري (6 أرقام) & استعادة عبر واتساب
+   ========================================================================== */
+
+window._activePinModalContext = null;
+window._pinResetSession = null;
+
+window.togglePinVisibility = function(inputId, btn) {
+  const inp = document.getElementById(inputId);
+  if (!inp) return;
+  if (inp.type === "password") {
+    inp.type = "text";
+    if (btn) btn.textContent = "🙈";
+  } else {
+    inp.type = "password";
+    if (btn) btn.textContent = "👁️";
+  }
+};
+
+async function hashWalletPin(pin, uid) {
+  try {
+    const data = new TextEncoder().encode(String(pin).trim() + "_TASAWUQ_SALT_" + String(uid));
+    const buf = await crypto.subtle.digest("SHA-256", data);
+    return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+  } catch (e) {
+    // Fallback if subtle crypto is unavailable
+    let hash = 0;
+    const str = String(pin).trim() + "_SALT_" + String(uid);
+    for (let i = 0; i < str.length; i++) {
+      hash = ((hash << 5) - hash) + str.charCodeAt(i);
+      hash |= 0;
+    }
+    return "h_" + Math.abs(hash);
+  }
+}
+
+export async function getStoredWalletPin(uid) {
+  if (!uid) return null;
+  const localPin = localStorage.getItem("tasawuq_wallet_pin_" + uid);
+  if (localPin) return localPin;
+
+  const prof = (typeof myProfile !== 'undefined' && myProfile) ? myProfile : null;
+  if (prof && prof.wallet_pin) {
+    try { localStorage.setItem("tasawuq_wallet_pin_" + uid, prof.wallet_pin); } catch(e){}
+    return prof.wallet_pin;
+  }
+
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  if (sb) {
+    try {
+      const { data } = await sb.from("feedback").select("message").eq("id", "pin_" + uid).maybeSingle();
+      if (data && data.message) {
+        try { localStorage.setItem("tasawuq_wallet_pin_" + uid, data.message); } catch(e){}
+        return data.message;
+      }
+    } catch (e) {}
+  }
+  return null;
+}
+
+export async function saveWalletPin(uid, pin) {
+  if (!uid || !pin) return false;
+  const hashed = await hashWalletPin(pin, uid);
+  try { localStorage.setItem("tasawuq_wallet_pin_" + uid, hashed); } catch (e) {}
+
+  if (typeof myProfile !== 'undefined' && myProfile) {
+    myProfile.wallet_pin = hashed;
+  }
+
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  if (sb) {
+    try {
+      await sb.from("feedback").upsert({
+        id: "pin_" + uid,
+        type: "wallet_pin",
+        uid: uid,
+        message: hashed,
+        updated_at: Date.now()
+      }, { onConflict: "id" }).catch(() => {});
+    } catch (e) {}
+  }
+  return true;
+}
+
+window.showPinStep = function(stepName) {
+  const stepSetup = document.getElementById("wtPinStepSetup");
+  const stepEnter = document.getElementById("wtPinStepEnter");
+  const stepReset = document.getElementById("wtPinStepResetOtp");
+  const alertBox = document.getElementById("wtPinAlertBox");
+
+  if (stepSetup) stepSetup.style.display = (stepName === "setup") ? "block" : "none";
+  if (stepEnter) stepEnter.style.display = (stepName === "enter") ? "block" : "none";
+  if (stepReset) stepReset.style.display = (stepName === "resetOtp") ? "block" : "none";
+  if (alertBox) alertBox.style.display = "none";
+};
+
+window.openWalletPinModal = async function(options = {}) {
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  if (!me) {
+    showToast("يرجى تسجيل الدخول أولاً", "warn");
+    return;
+  }
+
+  window._activePinModalContext = options;
+  const modal = document.getElementById("walletPinModalOverlay");
+  const alertBox = document.getElementById("wtPinAlertBox");
+  if (alertBox) alertBox.style.display = "none";
+
+  // فحص هل المستخدم لديه رمز سري مسبقاً
+  const existingPin = await getStoredWalletPin(me.uid);
+
+  if (!existingPin) {
+    // لأول مرة: تعيين الرمز السري
+    const heading = document.getElementById("wtPinSetupHeading");
+    const subheading = document.getElementById("wtPinSetupSubheading");
+    const setupBtn = document.getElementById("btnSubmitSetupPin");
+    if (heading) heading.textContent = "تعيين الرمز السري للمحفظة (6 أرقام)";
+    if (subheading) subheading.textContent = "لحماية أموالك مثل المصارف، يرجى إنشاء رمز سري خاص بك لاستخدامه عند كل تحويل مالي.";
+    if (setupBtn) {
+      setupBtn.textContent = (options.action === "manage") ? "💾 حفظ الرمز السري للمحفظة" : "💾 حفظ الرمز السري ومتابعة التحويل";
+    }
+    const nInp = document.getElementById("wtPinNewInput");
+    const cInp = document.getElementById("wtPinConfirmInput");
+    if (nInp) nInp.value = "";
+    if (cInp) cInp.value = "";
+    showPinStep("setup");
+    if (nInp) setTimeout(() => nInp.focus(), 250);
+  } else {
+    // لديه رمز سري: إدخال الرمز لتأكيد العملية
+    const summary = document.getElementById("wtPinTransferSummary");
+    const vBtn = document.getElementById("btnSubmitVerifyPin");
+    if (summary) {
+      if (options.amount) {
+        summary.innerHTML = "أدخل الرمز السري المكون من 6 أرقام لتأكيد تحويل <b>" + Number(options.amount).toFixed(2) + " د.ل</b> إلى <b>" + escapeHtml(options.recipientName || "المستلم") + "</b>.";
+        if (vBtn) vBtn.textContent = "⚡ تأكيد وإرسال الرصيد الآن";
+      } else {
+        summary.innerHTML = "أدخل الرمز السري الحالي المكون من 6 أرقام لتغيير الرمز أو إدارة أمان المحفظة.";
+        if (vBtn) vBtn.textContent = "🔐 متابعة وتغيير الرمز السري";
+      }
+    }
+    const vInp = document.getElementById("wtPinVerifyInput");
+    if (vInp) vInp.value = "";
+    showPinStep("enter");
+    if (vInp) setTimeout(() => vInp.focus(), 250);
+  }
+
+  if (modal) modal.classList.remove("hidden");
+};
+
+window.closeWalletPinModal = function() {
+  const modal = document.getElementById("walletPinModalOverlay");
+  if (modal) modal.classList.add("hidden");
+  window._activePinModalContext = null;
+  window._pinResetSession = null;
+};
+
+window.submitSetupWalletPin = async function() {
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  if (!me) return;
+
+  const nInp = document.getElementById("wtPinNewInput");
+  const cInp = document.getElementById("wtPinConfirmInput");
+  const alertBox = document.getElementById("wtPinAlertBox");
+
+  const pin1 = (nInp?.value || "").trim();
+  const pin2 = (cInp?.value || "").trim();
+
+  if (!/^[0-9]{6}$/.test(pin1)) {
+    if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.style.background = "#fef2f2";
+      alertBox.style.color = "#991b1b";
+      alertBox.style.border = "1.5px solid #fecaca";
+      alertBox.textContent = "⚠️ يجب أن يتكون الرمز السري من 6 أرقام بالضبط (مثال: 123456).";
+    }
+    nInp?.focus();
+    return;
+  }
+
+  if (pin1 !== pin2) {
+    if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.style.background = "#fef2f2";
+      alertBox.style.color = "#991b1b";
+      alertBox.style.border = "1.5px solid #fecaca";
+      alertBox.textContent = "⚠️ الرمز السري وتأكيده غير متطابقين، يرجى كتابة نفس الرمز في الخانتين.";
+    }
+    cInp?.focus();
+    return;
+  }
+
+  const btn = document.getElementById("btnSubmitSetupPin");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري حفظ الرمز بأمان..."; }
+
+  try {
+    await saveWalletPin(me.uid, pin1);
+    showToast("🎉 تم حفظ الرمز السري لمحفظتك بنجاح 🔐", "success", 3500);
+
+    const ctx = window._activePinModalContext;
+    closeWalletPinModal();
+
+    if (ctx && typeof ctx.onSuccess === "function") {
+      ctx.onSuccess();
+    }
+  } catch (err) {
+    if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.textContent = "خطأ في حفظ الرمز: " + err.message;
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      const ctx = window._activePinModalContext;
+      btn.textContent = (ctx && ctx.action === "manage") ? "💾 حفظ الرمز السري للمحفظة" : "💾 حفظ الرمز السري ومتابعة التحويل";
+    }
+  }
+};
+
+window.submitVerifyWalletPin = async function() {
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  if (!me) return;
+
+  const vInp = document.getElementById("wtPinVerifyInput");
+  const alertBox = document.getElementById("wtPinAlertBox");
+  const entered = (vInp?.value || "").trim();
+
+  if (!/^[0-9]{6}$/.test(entered)) {
+    if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.style.background = "#fef2f2";
+      alertBox.style.color = "#991b1b";
+      alertBox.style.border = "1.5px solid #fecaca";
+      alertBox.textContent = "⚠️ يرجى إدخال الرمز السري المكون من 6 أرقام.";
+    }
+    vInp?.focus();
+    return;
+  }
+
+  const storedHashed = await getStoredWalletPin(me.uid);
+  const enteredHashed = await hashWalletPin(entered, me.uid);
+
+  if (storedHashed && storedHashed === enteredHashed) {
+    // الرمز السري صحيح 100%!
+    const ctx = window._activePinModalContext;
+    if (ctx && ctx.action === "manage") {
+      const heading = document.getElementById("wtPinSetupHeading");
+      const subheading = document.getElementById("wtPinSetupSubheading");
+      const setupBtn = document.getElementById("btnSubmitSetupPin");
+      if (heading) heading.textContent = "تعيين الرمز السري الجديد (6 أرقام)";
+      if (subheading) subheading.textContent = "أدخل الرمز السري الجديد المكون من 6 أرقام وأكد كتابته لحفظه في محفظتك.";
+      if (setupBtn) setupBtn.textContent = "💾 حفظ الرمز السري الجديد للمحفظة";
+      const nInp = document.getElementById("wtPinNewInput");
+      const cInp = document.getElementById("wtPinConfirmInput");
+      if (nInp) nInp.value = "";
+      if (cInp) cInp.value = "";
+      showPinStep("setup");
+      if (nInp) setTimeout(() => nInp.focus(), 250);
+      return;
+    }
+    closeWalletPinModal();
+    if (ctx && typeof ctx.onSuccess === "function") {
+      ctx.onSuccess();
+    }
+  } else {
+    if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.style.background = "#fef2f2";
+      alertBox.style.color = "#991b1b";
+      alertBox.style.border = "1.5px solid #fecaca";
+      alertBox.innerHTML = "❌ <b>الرمز السري غير صحيح!</b> تفقد الرمز أو اضغط على <b>نسيت الرمز السري</b> لاستعادته عبر واتساب.";
+    }
+    if (vInp) {
+      vInp.value = "";
+      vInp.focus();
+    }
+  }
+};
+
+window.startForgotPinWhatsAppFlow = function() {
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  const prof = (typeof myProfile !== 'undefined' && myProfile) ? myProfile : null;
+
+  let rawPhone = (prof && (prof.phone || prof.local_phone || prof.localPhone)) || (me && me.phoneNumber) || (window._activeWaSession && window._activeWaSession.phone) || "";
+  let cleanPh = String(rawPhone || "").replace(/\D/g, "");
+
+  if (!cleanPh || cleanPh.length < 8) {
+    showToast("⚠️ لم يتم العثور على رقم هاتف مسجل بحسابك لاستعادة الرمز", "warn");
+    return;
+  }
+
+  if (cleanPh.length === 9) cleanPh = "218" + cleanPh;
+  if (cleanPh.startsWith("0") && cleanPh.length === 10) cleanPh = "218" + cleanPh.slice(1);
+
+  const phoneDesc = document.getElementById("wtPinResetTargetPhoneDesc");
+  if (phoneDesc) {
+    phoneDesc.innerHTML = "سنرسل كود تحقق سري من 4 أرقام إلى رقمك المسجل عبر الواتساب (<b>" + formatCallPhone(cleanPh) + "</b>) لتتمكن من تعيين رمز سري جديد.";
+  }
+
+  const sendBtnBox = document.getElementById("wtPinSendOtpBtnBox");
+  const otpInputBox = document.getElementById("wtPinOtpInputBox");
+  const confirmBtn = document.getElementById("btnConfirmPinResetOtp");
+  const alertBox = document.getElementById("wtPinAlertBox");
+
+  if (sendBtnBox) sendBtnBox.style.display = "block";
+  if (otpInputBox) otpInputBox.style.display = "none";
+  if (confirmBtn) confirmBtn.style.display = "none";
+  if (alertBox) alertBox.style.display = "none";
+
+  showPinStep("resetOtp");
+};
+
+window.sendPinResetWhatsAppOtp = async function() {
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  const prof = (typeof myProfile !== 'undefined' && myProfile) ? myProfile : null;
+
+  let rawPhone = (prof && (prof.phone || prof.local_phone || prof.localPhone)) || (me && me.phoneNumber) || (window._activeWaSession && window._activeWaSession.phone) || "";
+  let cleanPh = String(rawPhone || "").replace(/\D/g, "");
+
+  if (cleanPh.length === 9) cleanPh = "218" + cleanPh;
+  if (cleanPh.startsWith("0") && cleanPh.length === 10) cleanPh = "218" + cleanPh.slice(1);
+
+  const code = Math.floor(1000 + Math.random() * 9000).toString();
+  const sendBtn = document.getElementById("btnSendPinResetOtp");
+  const oldBtnHtml = sendBtn ? sendBtn.innerHTML : "";
+
+  if (sendBtn) {
+    sendBtn.disabled = true;
+    sendBtn.innerHTML = "<span>⏳</span> <span>جاري إرسال الكود إلى واتساب...</span>";
+  }
+
+  const msg = "رمز إعادة تعيين الرمز السري لمحفظة تسوق الآن هو: [ " + code + " ] - صالح لمدة 10 دقائق.";
+  const res = await dispatchWhatsAppOtp(cleanPh, code, msg);
+
+  if (sendBtn) {
+    sendBtn.disabled = false;
+    sendBtn.innerHTML = oldBtnHtml;
+  }
+
+  if (res && res.ok) {
+    window._pinResetSession = {
+      phone: cleanPh,
+      code: code,
+      expiresAt: Date.now() + 10 * 60 * 1000
+    };
+
+    const sendBtnBox = document.getElementById("wtPinSendOtpBtnBox");
+    const otpInputBox = document.getElementById("wtPinOtpInputBox");
+    const confirmBtn = document.getElementById("btnConfirmPinResetOtp");
+    const waLink = document.getElementById("wtPinOpenWaDirect");
+    const otpInput = document.getElementById("wtPinResetOtpInput");
+
+    if (sendBtnBox) sendBtnBox.style.display = "none";
+    if (otpInputBox) otpInputBox.style.display = "block";
+    if (confirmBtn) confirmBtn.style.display = "block";
+
+    const verificationPhone = window.VERIFICATION_WHATSAPP_NUMBER || "213554125657";
+    if (waLink) waLink.href = "https://wa.me/" + verificationPhone;
+
+    if (otpInput) {
+      otpInput.value = "";
+      setTimeout(() => otpInput.focus(), 250);
+    }
+    showToast("💬 تم إرسال كود التحقق السري إلى واتساب بنجاح", "success", 4000);
+  } else {
+    showToast("❌ " + ((res && res.error) || "تعذر إرسال كود التحقق عبر واتساب"), "error", 5000);
+  }
+};
+
+window.confirmPinResetOtp = function() {
+  const session = window._pinResetSession;
+  const alertBox = document.getElementById("wtPinAlertBox");
+  const otpInput = document.getElementById("wtPinResetOtpInput");
+  const entered = (otpInput?.value || "").trim();
+
+  if (!session) {
+    showToast("انتهت الجلسة، الرجاء إعادة إرسال الكود", "warn");
+    startForgotPinWhatsAppFlow();
+    return;
+  }
+
+  if (Date.now() > session.expiresAt) {
+    if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.style.background = "#fef2f2";
+      alertBox.style.color = "#991b1b";
+      alertBox.textContent = "⚠️ انتهت صلاحية هذا الكود، اضغط على إعادة الإرسال.";
+    }
+    return;
+  }
+
+  if (entered !== session.code) {
+    if (alertBox) {
+      alertBox.style.display = "block";
+      alertBox.style.background = "#fef2f2";
+      alertBox.style.color = "#991b1b";
+      alertBox.textContent = "❌ كود التحقق غير صحيح، تفقد رسالة الواتساب وأعد المحاولة.";
+    }
+    otpInput?.focus();
+    return;
+  }
+
+  // تم التحقق من الكود بنجاح عبر الواتساب!
+  showToast("✅ تم تأكيد هويتك بنجاح! يرجى كتابة الرمز السري الجديد 🔐", "success", 3500);
+
+  const heading = document.getElementById("wtPinSetupHeading");
+  const subheading = document.getElementById("wtPinSetupSubheading");
+  const setupBtn = document.getElementById("btnSubmitSetupPin");
+  if (heading) heading.textContent = "إعادة تعيين الرمز السري الجديد";
+  if (subheading) subheading.textContent = "أدخل الرمز السري الجديد المكون من 6 أرقام وأكد كتابته.";
+  if (setupBtn) setupBtn.textContent = "💾 حفظ الرمز السري الجديد للمحفظة";
+
+  const nInp = document.getElementById("wtPinNewInput");
+  const cInp = document.getElementById("wtPinConfirmInput");
+  if (nInp) nInp.value = "";
+  if (cInp) cInp.value = "";
+  showPinStep("setup");
+  if (nInp) setTimeout(() => nInp.focus(), 250);
+};
+
 // 📲 نظام تحويل الرصيد الفوري بين المستخدمين (P2P Wallet Transfer)
 // ============================================
 let _wtSelectedRecipient = null;
@@ -23078,88 +23614,83 @@ window.submitWalletTransfer = async () => {
     return;
   }
 
-  if (!confirm(`هل أنت متأكد من تحويل ${amount.toFixed(2)} د.ل إلى (${recipientName}) فوراً؟`)) return;
+    // 🔐 فتح نافذة الرمز السري المصرفي للمحفظة لتأكيد العملية أو تعيين الرمز لأول مرة
+  openWalletPinModal({
+    action: "transfer",
+    amount: amount,
+    recipientName: recipientName,
+    onSuccess: async () => {
+      _isSubmittingWalletTransfer = true;
+      if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري معالجة التحويل بأمان..."; }
+      if (statusBox) statusBox.style.display = "none";
 
-  _isSubmittingWalletTransfer = true;
-  if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري معالجة التحويل بأمان..."; }
-  if (statusBox) statusBox.style.display = "none";
+      try {
+        const transferFn = (typeof transferWalletBalance === 'function' ? transferWalletBalance : window.transferWalletBalance);
+        if (typeof transferFn !== 'function') {
+          throw new Error("خدمة تحويل الرصيد غير متوفرة حالياً");
+        }
 
-  try {
-    // 1. خصم الرصيد من محفظة المرسل ذرياً
-    const debitReason = note ? `تحويل رصيد إلى ${recipientName} (${note})` : `تحويل رصيد إلى ${recipientName}`;
-    const debitRes = await debitUserWallet(senderUid, amount, debitReason, {
-      txType: "transfer_out",
-      recipientUid,
-      recipientName,
-      recipientPhone,
-      senderNote: note
-    });
+        const transferRes = await transferFn(
+          senderUid,
+          recipientUid,
+          amount,
+          note,
+          {
+            senderName,
+            senderPhone,
+            recipientName,
+            recipientPhone
+          }
+        );
 
-    if (!debitRes || !debitRes.ok) {
-      throw new Error(debitRes?.error || "فشل خصم الرصيد من محفظتك");
+        if (!transferRes || !transferRes.ok) {
+          throw new Error(transferRes?.error || "فشل إتمام التحويل المالي");
+        }
+
+        // نجاح العملية بالكامل ذرياً!
+        const newBal = transferRes.balance != null ? Number(transferRes.balance) : (curWal.balance - amount);
+        updateWalletUI(newBal);
+
+        const balEl = document.getElementById("wtSenderBalanceText");
+        if (balEl) balEl.textContent = newBal.toFixed(2);
+
+        if (amtInput) amtInput.value = "";
+        if (noteInput) noteInput.value = "";
+
+        if (statusBox) {
+          statusBox.style.display = "block";
+          statusBox.style.background = "#f0fdf4";
+          statusBox.style.color = "#166534";
+          statusBox.style.border = "1.5px solid #22c55e";
+          statusBox.innerHTML = `🎉 <b>تم التحويل بنجاح!</b> تم إرسال <b>${amount.toFixed(2)} د.ل</b> إلى <b>${callEscapeHtml(recipientName)}</b> فوراً.<br>رصيدك المتبقي: <b>${newBal.toFixed(2)} د.ل</b>`;
+        }
+
+        callShowToast(`✅ تم تحويل ${amount.toFixed(2)} د.ل إلى ${recipientName} بنجاح!`, "success", 4000);
+        callPlayRestaurantBell("ready");
+        callShowDeviceNotification("📲 تحويل رصيد ناجح", {
+          body: `تم تحويل ${amount.toFixed(2)} د.ل إلى ${recipientName} بنجاح! رصيدك المتبقي: ${newBal.toFixed(2)} د.ل`,
+          icon: "/icon-192.png"
+        });
+
+        setTimeout(() => {
+          closeWalletTransferModal();
+        }, 2500);
+      } catch (e) {
+        console.error("submitWalletTransfer error:", e);
+        if (statusBox) {
+          statusBox.style.display = "block";
+          statusBox.style.background = "#fef2f2";
+          statusBox.style.color = "#991b1b";
+          statusBox.style.border = "1.5px solid #fecaca";
+          statusBox.textContent = "❌ " + e.message;
+        }
+        callShowToast("فشل التحويل: " + e.message, "error", 5000);
+      } finally {
+        _isSubmittingWalletTransfer = false;
+        if (btn) { btn.disabled = false; btn.textContent = "⚡ إرسال الرصيد الآن"; }
+      }
     }
-
-    // 2. إيداع الرصيد في محفظة المستلم ذرياً
-    const creditReason = note ? `استلام تحويل من ${senderName} (${note})` : `استلام تحويل من ${senderName}`;
-    const creditRes = await creditUserWallet(recipientUid, amount, creditReason, {
-      txType: "transfer_in",
-      senderUid,
-      senderName,
-      senderPhone,
-      senderNote: note
-    });
-
-    if (!creditRes || !creditRes.ok) {
-      // استرجاع الرصيد للمرسل فوراً في حالة فشل الإيداع للمستلم
-      await creditUserWallet(senderUid, amount, "استرجاع رصيد لتعذر إتمام التحويل", {
-        txType: "admin_credit",
-        failSafeRefund: true
-      });
-      throw new Error(creditRes?.error || "تعذر إيداع الرصيد في محفظة المستلم، تم استرجاع رصيدك كاملاً تلقائياً");
-    }
-
-    // نجاح العملية بالكامل!
-    const newBal = debitRes.balance != null ? Number(debitRes.balance) : (curWal.balance - amount);
-    updateWalletUI(newBal);
-
-    const balEl = document.getElementById("wtSenderBalanceText");
-    if (balEl) balEl.textContent = newBal.toFixed(2);
-
-    if (amtInput) amtInput.value = "";
-    if (noteInput) noteInput.value = "";
-
-    if (statusBox) {
-      statusBox.style.display = "block";
-      statusBox.style.background = "#f0fdf4";
-      statusBox.style.color = "#166534";
-      statusBox.style.border = "1.5px solid #22c55e";
-      statusBox.innerHTML = `🎉 <b>تم التحويل بنجاح!</b> تم إرسال <b>${amount.toFixed(2)} د.ل</b> إلى <b>${callEscapeHtml(recipientName)}</b> فوراً.<br>رصيدك المتبقي: <b>${newBal.toFixed(2)} د.ل</b>`;
-    }
-
-    callShowToast(`✅ تم تحويل ${amount.toFixed(2)} د.ل إلى ${recipientName} بنجاح!`, "success", 4000);
-    callPlayRestaurantBell("ready");
-    callShowDeviceNotification("📲 تحويل رصيد ناجح", {
-      body: `تم تحويل ${amount.toFixed(2)} د.ل إلى ${recipientName} بنجاح! رصيدك المتبقي: ${newBal.toFixed(2)} د.ل`,
-      icon: "/icon-192.png"
-    });
-
-    setTimeout(() => {
-      closeWalletTransferModal();
-    }, 2500);
-  } catch (e) {
-    console.error("submitWalletTransfer error:", e);
-    if (statusBox) {
-      statusBox.style.display = "block";
-      statusBox.style.background = "#fef2f2";
-      statusBox.style.color = "#991b1b";
-      statusBox.style.border = "1px solid #fecaca";
-      statusBox.textContent = "❌ " + e.message;
-    }
-    callShowToast("فشل التحويل: " + e.message, "error", 5000);
-  } finally {
-    _isSubmittingWalletTransfer = false;
-    if (btn) { btn.disabled = false; btn.textContent = "⚡ إرسال الرصيد الآن"; }
-  }
+  });
 };
 
 window.openWalletTransferModal = openWalletTransferModal;
@@ -23168,34 +23699,7 @@ window.setWtAmount = setWtAmount;
 window.searchTransferRecipient = searchTransferRecipient;
 window.submitWalletTransfer = submitWalletTransfer;
 
-// ============================================
-// ربط دوال المحفظة الأساسية عالمياً للتوافق الشامل
-// ============================================
-window.submitCardRecharge = submitCardRecharge;
-window.recordWalletTx = recordWalletTx;
-window.creditUserWallet = creditUserWallet;
-window.debitUserWallet = debitUserWallet;
-window.clearWalletSession = clearWalletSession;
-window.admSwitchTab = window.switchAdmWalTab;
-window.admFilterCards = window.filterAdminCardsList;
-window.admGenerateCards = window.adminGenerateCardsBatch;
-window.adminCancelCard = window.adminCancelCard;
-
-/* ============================================================
-
-   💬 15. نظام الدردشة المباشرة وصندوق المحادثات (Realtime فوري عبر الجداول المخصصة)
-
-   ============================================================ */
-
-window._activeChat = null;
-
-let _chatChannel = null;
-
-function getCanonicalChatUid(uid) {
-  if (!uid) return uid;
-  if (uid === 'zoSxkP0PGPWx37J6GMQiOjVgiMC3' || uid === 'NrYY8We8VDgBiEk98bbxvkyfq2N2') {
-    return 'NrYY8We8VDgBiEk98bbxvkyfq2N2';
-  }
+export function getCanonicalChatUid(uid){
   if (typeof window.getCandidateUids === 'function') {
     const cands = window.getCandidateUids(uid);
     if (cands.includes('NrYY8We8VDgBiEk98bbxvkyfq2N2') || cands.includes('zoSxkP0PGPWx37J6GMQiOjVgiMC3')) {
@@ -28468,9 +28972,13 @@ export function closeDeleteAccountSafetyModal() {
 }
 
 export async function executeAccountDeletion() {
-  if (!auth.currentUser) {
+  const user = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
+  const prof = (typeof myProfile !== 'undefined' && myProfile) ? myProfile : null;
+  const myUid = user ? user.uid : (prof ? prof.id : null);
+
+  if (!myUid && (!prof || !prof.phone)) {
     closeDeleteAccountSafetyModal();
-    showToast("يرجى تسجيل الدخول أولاً", "warn");
+    showToast("يرجى تسجيل الدخول أولاً لتتمكن من حذف الحساب", "warn");
     return;
   }
   const btn = document.getElementById('btnFinalConfirmDelete');
@@ -28479,32 +28987,114 @@ export async function executeAccountDeletion() {
     btn.innerHTML = '⏳ جاري مسح جميع بيانات الحساب نهائياً...';
   }
 
-  const myUid = auth.currentUser.uid;
-  const sb = window.supabase || supabase;
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
 
   try {
+    // 1. تجميع جميع المعرفات المرتبطة بالحساب لمنع بقاء أي أثر للحساب
+    const candUids = (typeof window.getCandidateUids === 'function' && myUid) ? window.getCandidateUids(myUid) : (myUid ? [myUid] : []);
+    if(prof && prof.id && !candUids.includes(prof.id)) candUids.push(prof.id);
+    if(prof && prof.originalUid && !candUids.includes(prof.originalUid)) candUids.push(prof.originalUid);
+    if(prof && prof.original_uid && !candUids.includes(prof.original_uid)) candUids.push(prof.original_uid);
+    if(prof && Array.isArray(prof.aliasUids)) prof.aliasUids.forEach(u => { if(u && !candUids.includes(u)) candUids.push(u); });
+    if(prof && Array.isArray(prof.alias_uids)) prof.alias_uids.forEach(u => { if(u && !candUids.includes(u)) candUids.push(u); });
+
+    // 2. تجميع أرقام الهواتف التابعة للحساب
+    const rawPh = (prof && (prof.phone || prof.local_phone || prof.localPhone)) || (user && user.phoneNumber) || (window._activeWaSession && window._activeWaSession.phone) || "";
+    const cleanPh = String(rawPh || "").replace(/[^0-9]/g, "");
+    const phoneVariants = new Set();
+    if(cleanPh) {
+      phoneVariants.add(cleanPh);
+      const clean9 = cleanPh.slice(-9);
+      phoneVariants.add(clean9);
+      phoneVariants.add("0" + clean9);
+      phoneVariants.add("218" + clean9);
+    }
+    const phoneList = Array.from(phoneVariants);
+
+    // 3. مسح شامل وسريع من قاعدة بيانات Supabase
     if (sb) {
-      await sb.from("posts").delete().eq("uid", myUid).catch(() => {});
-      await sb.from("profiles").delete().eq("id", myUid).catch(() => {});
-      await sb.from("feedback").delete().eq("uid", myUid).catch(() => {});
-      await sb.from("user_follows").delete().or(`follower_uid.eq.${myUid},seller_uid.eq.${myUid}`).catch(() => {});
+      // أ) حذف سجل الهاتف من جدول phones حتى يتم تحرير الرقم بالكامل فوراً
+      if(phoneList.length > 0){
+        await sb.from("phones").delete().in("phone", phoneList).catch(() => {});
+      }
+      if(candUids.length > 0){
+        await sb.from("phones").delete().in("uid", candUids).catch(() => {});
+      }
+
+      // ب) حذف الملف الشخصي profiles بالمعرفات ورقم الهاتف
+      if(candUids.length > 0){
+        await sb.from("profiles").delete().in("id", candUids).catch(() => {});
+      }
+      if(phoneList.length > 0){
+        await sb.from("profiles").delete().in("phone", phoneList).catch(() => {});
+      }
+
+      // ج) حذف الإعلانات posts بالمعرفات ورقم الهاتف
+      if(candUids.length > 0){
+        await sb.from("posts").delete().in("uid", candUids).catch(() => {});
+      }
+      if(phoneList.length > 0){
+        await sb.from("posts").delete().in("phone", phoneList).catch(() => {});
+      }
+
+      // د) حذف الملاحظات والصور من feedback
+      if(candUids.length > 0){
+        const fbKeys = candUids.flatMap(u => [u, "avatar_" + u, "cover_" + u]);
+        await sb.from("feedback").delete().in("uid", candUids).catch(() => {});
+        await sb.from("feedback").delete().in("id", fbKeys).catch(() => {});
+      }
+
+      // هـ) حذف المتابعات والحدود والنقاط والمحفظة
+      if(candUids.length > 0){
+        const followFilters = candUids.map(u => 'follower_uid.eq.' + u).concat(candUids.map(u => 'seller_uid.eq.' + u));
+        await sb.from("user_follows").delete().or(followFilters.join(",")).catch(() => {});
+        await sb.from("user_limits").delete().in("uid", candUids).catch(() => {});
+        await sb.from("user_points").delete().in("uid", candUids).catch(() => {});
+        await sb.from("wallet_transactions").delete().in("uid", candUids).catch(() => {});
+      }
     }
 
+    // 4. حذف السجلات من Firestore
+    if (typeof db !== 'undefined' && db && candUids.length > 0) {
+      for(const u of candUids){
+        try { await deleteDoc(doc(db, "profiles", u)).catch(()=>{}); } catch(e){}
+        try { await deleteDoc(doc(db, "user_limits", u)).catch(()=>{}); } catch(e){}
+      }
+    }
+
+    // 5. مسح جميع مفاتيح التخزين المحلي localStorage و sessionStorage بالكامل
     const keysToRemove = [];
     for (let i = 0; i < localStorage.length; i++) {
       const k = localStorage.key(i);
-      if (k && (k.startsWith("tasawuq_") || k.includes(myUid))) {
+      if (k && (k.startsWith("tasawuq_") || candUids.some(u => k.includes(u)) || (cleanPh && k.includes(cleanPh)))) {
         keysToRemove.push(k);
       }
     }
     keysToRemove.forEach(k => localStorage.removeItem(k));
+    try { sessionStorage.clear(); } catch(e){}
+    try {
+      localStorage.removeItem("tasawuq_my_name");
+      localStorage.removeItem("tasawuq_my_phone");
+      localStorage.removeItem("tasawuq_my_email");
+      localStorage.removeItem("tasawuq_active_wa_session");
+      localStorage.removeItem("tasawuq_pending_wa_session");
+    } catch(e){}
+
+    // 6. حذف المستخدم نهائياً من Firebase Authentication
+    if (user) {
+      try {
+        await user.delete();
+      } catch(authDelErr){
+        console.warn("Auth user delete notice:", authDelErr);
+      }
+    }
 
     closeDeleteAccountSafetyModal();
     if (typeof closeOverlayDirect === 'function') closeOverlayDirect();
 
     if (typeof logout === 'function') {
       await logout();
-    } else {
+    } else if(typeof auth !== 'undefined' && auth && typeof auth.signOut === 'function') {
       await auth.signOut();
     }
 
@@ -28530,6 +29120,7 @@ export async function confirmDeleteMyAccount() {
 window.openDeleteAccountSafetyModal = openDeleteAccountSafetyModal;
 window.closeDeleteAccountSafetyModal = closeDeleteAccountSafetyModal;
 window.executeAccountDeletion = executeAccountDeletion;
+window.confirmDeleteMyAccount = confirmDeleteMyAccount;
 window.confirmDeleteMyAccount = confirmDeleteMyAccount;
 
 /* ==========================================================================
@@ -32093,7 +32684,9 @@ function _setupRemoteAudioPlayback(streamOrEvent){
     remoteAudio.srcObject = targetStream;
     targetStream.getAudioTracks().forEach(t => { t.enabled = true; });
 
-    // المسار الموازي الأول: Web Audio API Graph المباشر لمكبر الصوت
+        // Web Audio API فقط لمحلل الذبذبات البصري (Visual Speaking Indicator)
+    // منعاً لصدى الصوت (Echo Cancellation): لا نقوم بربط الصوت بمخرج السماعات actx.destination
+    // لأن عنصر HTML5 <audio> يتولى إخراج الصوت عبر محرك WebRTC المباشر مع ميزة منع الصدى الهاردويرية
     try {
       const actx = _getVoiceAudioCtx();
       if(actx){
@@ -32103,10 +32696,6 @@ function _setupRemoteAudioPlayback(streamOrEvent){
         }
         const source = actx.createMediaStreamSource(targetStream);
         _voiceAudioSourceNode = source;
-        const gainNode = actx.createGain();
-        gainNode.gain.value = 1.0;
-        source.connect(gainNode);
-        gainNode.connect(actx.destination);
 
         // مؤشر نبض الصوت الحي (Visual Speaking Indicator)
         const analyser = actx.createAnalyser();
@@ -32165,6 +32754,11 @@ async function _getCleanLocalAudioStream(){
       echoCancellation: { ideal: true },
       noiseSuppression: { ideal: true },
       autoGainControl: { ideal: true },
+      googEchoCancellation: { ideal: true },
+      googAutoGainControl: { ideal: true },
+      googNoiseSuppression: { ideal: true },
+      googHighpassFilter: { ideal: true },
+      googAudioMirroring: { ideal: false },
       channelCount: 1,
       sampleRate: 48000
     },
@@ -32172,7 +32766,18 @@ async function _getCleanLocalAudioStream(){
   };
   try {
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    stream.getAudioTracks().forEach(t => { t.enabled = true; });
+    stream.getAudioTracks().forEach(t => {
+      t.enabled = true;
+      try {
+        if(typeof t.applyConstraints === 'function'){
+          t.applyConstraints({
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true
+          }).catch(()=>{});
+        }
+      } catch(e){}
+    });
     return stream;
   } catch(e){
     const basicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
