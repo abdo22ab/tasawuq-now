@@ -25013,7 +25013,9 @@ async function _loadChatIntoBox(convId){
 
 }
 
+let _chatChannel = null;
 let _chatPollInterval = null;
+if (typeof window !== "undefined") window._chatChannel = null;
 
 function _unsubscribeChat(){
 
@@ -25127,7 +25129,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
   }
 
-  let convId = chatConvId(canonicalMyUid, canonicalSellerUid);
+  let convId = (existingConvId && existingConvId.includes("_")) ? existingConvId : chatConvId(canonicalMyUid, canonicalSellerUid);
 
   window._chatTargetUid = sellerUid;
   window._activeChat = { convId, targetUid: sellerUid, targetName, targetPhone, postId: postId || null, storeId: storeId || null, isSeller: isCurrentUserSeller };
@@ -26109,7 +26111,7 @@ export async function openInbox(skipHistory){
 
     // 1) جمع معرّفات جميع الأطراف الأخرى في المحادثات
 
-    const uniqueOtherUids = Array.from(new Set(activeConvs.map(c => c.p1 === myUid ? c.p2 : c.p1).filter(Boolean)));
+    const uniqueOtherUids = Array.from(new Set(activeConvs.map(c => myCandUids.includes(c.p1) ? c.p2 : c.p1).filter(Boolean)));
 
     const profilesMap = {};
 
