@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=249').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=250').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -3957,7 +3957,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=274"></script>
+<script type="module" src="app.js?v=275"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
