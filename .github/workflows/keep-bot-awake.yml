@@ -1,0 +1,17 @@
+name: Keep WhatsApp Bot Awake (Every 5 Minutes)
+
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping-render-bot:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Ping Render WhatsApp Bot & Trigger Presence Pulse
+        run: |
+          echo "Pinging Render bot at $(date -u)"
+          RESPONSE=$(curl -sS --max-time 45 --retry 2 --retry-delay 5 "https://tasawuq-now-2.onrender.com/status?pulse=1" || echo '{"ok":false,"error":"timeout_or_network"}')
+          echo "Bot status response: $RESPONSE"
