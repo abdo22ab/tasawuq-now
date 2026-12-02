@@ -15718,22 +15718,46 @@ function openFormScreen(skipHistory){
 window._pvActiveSession = null;
 
 async function dispatchWhatsAppOtp(cleanPhone, code, message) {
-  try {
-    const r = await fetch(window.WHATSAPP_BOT_API_URL, {
+  const payload = JSON.stringify({ phone: cleanPhone, code: code, message: message });
+  const headers = {
+    "Content-Type": "application/json",
+    "x-bot-secret": "Tasawuq#Bot2026_SecLock"
+  };
+
+  const tryEndpoint = async (url, timeoutMs) => {
+    const r = await fetch(url, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-bot-secret": "Tasawuq#Bot2026_SecLock"
-      },
-      body: JSON.stringify({ phone: cleanPhone, code: code, message: message }),
-      signal: AbortSignal.timeout(12000)
+      headers,
+      body: payload,
+      signal: AbortSignal.timeout(timeoutMs)
     });
     const d = await r.json().catch(() => ({}));
     if (r.ok && d && d.ok) {
       return { ok: true };
     }
     return { ok: false, error: (d && (d.msg || d.error)) || `تعذر إرسال كود التحقق (${r.status})` };
+  };
+
+  const isLocalHost = typeof window !== "undefined" && (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
+  try {
+    const primaryRes = await tryEndpoint(window.WHATSAPP_BOT_API_URL, 35000);
+    if (primaryRes.ok) return primaryRes;
+
+    if (isLocalHost && window.WHATSAPP_BOT_API_URL !== "http://localhost:3000/send-otp") {
+      try {
+        const localRes = await tryEndpoint("http://localhost:3000/send-otp", 10000);
+        if (localRes.ok) return localRes;
+      } catch (e) {}
+    }
+    return primaryRes;
   } catch (e) {
+    if (isLocalHost && window.WHATSAPP_BOT_API_URL !== "http://localhost:3000/send-otp") {
+      try {
+        const localRes = await tryEndpoint("http://localhost:3000/send-otp", 10000);
+        if (localRes.ok) return localRes;
+      } catch (err) {}
+    }
     const msg = (e && e.name === "TimeoutError")
       ? "انتهت مهلة الاتصال ببوت الواتساب، أعد المحاولة بعد لحظات"
       : "تعذر الاتصال ببوت الواتساب حالياً، يرجى المحاولة مجدداً";
@@ -19457,6 +19481,41 @@ window.VERIFICATION_WHATSAPP_NUMBER = "213554125657";
 window._activeWaSession = null;
 window._waResendTimer = null;
 window._authActiveTab = 'wa';
+
+// ⚡ نظام الحفاظ على استيقاظ بوت Render واتصال الواتساب كل 4.5 دقيقة تلقائياً من الموقع
+(function startRenderBotKeepAlive() {
+  if (typeof window === "undefined") return;
+  const PING_INTERVAL_MS = 270000; // 4.5 دقائق (أقل من مهلة السكون الـ 10-15 دقيقة)
+  const STORAGE_KEY = "tasawuq_last_wa_bot_ping_ts";
+
+  const pingBot = (force = false) => {
+    try {
+      if (typeof navigator !== "undefined" && navigator.onLine === false) return;
+      const now = Date.now();
+      const lastPing = Number(localStorage.getItem(STORAGE_KEY) || "0");
+      if (!force && lastPing && (now - lastPing < 240000)) return;
+      localStorage.setItem(STORAGE_KEY, String(now));
+
+      const botBase = String(window.WHATSAPP_BOT_API_URL || "https://tasawuq-now-2.onrender.com/send-otp")
+        .replace(/\/send-otp\/?$/i, "");
+      fetch(botBase + "/status?pulse=1", {
+        method: "GET",
+        mode: "cors",
+        cache: "no-store",
+        signal: AbortSignal.timeout(10000)
+      }).catch(() => {});
+    } catch (e) {}
+  };
+
+  // نبضة أولى بعد فتح الموقع بـ 4 ثوانٍ، ثم كل 4.5 دقيقة تلقائياً
+  setTimeout(() => pingBot(false), 4000);
+  setInterval(() => pingBot(false), PING_INTERVAL_MS);
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) pingBot(false);
+    });
+  }
+})();
 
 window.switchAuthTab = function(tab){
   window._authActiveTab = tab;
