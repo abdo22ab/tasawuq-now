@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=252').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=258').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -572,7 +572,7 @@ window.openInbox = window.openInbox || function() {
 
 <div class="charCount"><span id="descCount">0</span>/1000</div></div>
 
-<div class="field"><label>📱 رقم الواتساب للتواصل</label><input id="phone" class="phoneInput" type="tel" placeholder="09XXXXXXXX"><div style="font-size:11px;color:var(--muted);margin-top:4px">💡 اكتب رقم الواتساب الخاص بك للتواصل مع الزبائن</div></div>
+<div class="field"><label>📱 رقم الواتساب للتواصل</label><input id="phone" class="phoneInput" type="tel" placeholder="09XXXXXXXX" readonly><div id="postPhoneHelp" style="font-size:11.5px;color:var(--muted);margin-top:4px;line-height:1.5">🔒 رقم الإعلان مربوط برقم حسابك الموثّق عبر واتساب (OTP).</div><button type="button" id="postChangePhoneBtn" onclick="openPhoneVerificationModal('', true)" style="margin-top:6px;padding:7px 12px;border-radius:10px;border:1.5px solid #10b981;background:#ecfdf5;color:#047857;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;display:inline-flex;align-items:center;gap:5px">🔄 تغيير وتوثيق رقم جديد (OTP)</button></div>
 
 <div class="field"><label>الصور (حتى 10)</label>
 
@@ -1313,7 +1313,7 @@ window.openInbox = window.openInbox || function() {
     <div style="background:#fff1f2;border:1px solid #fecdd3;border-radius:12px;padding:10px 14px;text-align:right;font-size:11.5px;color:#9f1239;line-height:1.75;margin-bottom:14px">
       <div>• سيتم مسح جميع إعلاناتك المنشورة فوراً.</div>
       <div>• سيتم حذف ملفك الشخصي ومحادثاتك بالكامل.</div>
-      <div>• سيتم إلغاء رصيد المحفظة والنقاط ولا يمكن استرجاعها.</div>
+      <div>• يجب أن يكون رصيد المحفظة 0.00 د.ل قبل الحذف (وتُلغى النقاط نهائياً).</div>
       <div style="font-weight:900;margin-top:4px;color:#e11d48">⚠️ هذا القرار نهائي وقطعي ولا يمكن التراجع عنه أبداً.</div>
     </div>
 
@@ -1454,9 +1454,9 @@ window.openInbox = window.openInbox || function() {
 
 <div class="field"><label>المدينة</label><select id="storeCity"></select></div>
 
-<div class="field" id="storeCallPhoneField" style="display:none"><label>📞 رقم الاتصال المباشر (لطلب الأوردر فقط)</label><input id="storeCallPhone" class="phoneInput" placeholder="مثال: 0912345678" maxlength="15" oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,15)"><div style="font-size:11px;color:var(--muted);margin-top:4px">💡 طلب الوجبات في المطاعم يكون عبر الاتصال الهاتفي المباشر فقط</div></div>
+<div class="field" id="storeCallPhoneField" style="display:none"><label>📞 رقم الاتصال المباشر (لطلب الأوردر فقط)</label><input id="storeCallPhone" class="phoneInput" placeholder="مثال: 0912345678" maxlength="15" oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,15)"><div id="storeCallPhoneHelp" style="font-size:11px;color:var(--muted);margin-top:4px">💡 طلب الوجبات في المطاعم يكون عبر الاتصال الهاتفي المباشر برقمك الموثّق</div></div>
 
-<div class="field" id="storePhoneField"><label id="storePhoneLabel">🧾 رقم واتساب (لاستلام واصل التحويل المصرفي فقط)</label><input id="storePhone" class="phoneInput" placeholder="مثال: 0923456789" maxlength="15"><div id="storePhoneHelp" style="font-size:11px;color:var(--muted);margin-top:4px">💡 مخصص لإرسال واصل التحويل في حال رغب الزبون بالدفع عبر تحويل مصرفي</div></div>
+<div class="field" id="storePhoneField"><label id="storePhoneLabel">🧾 رقم واتساب (لاستلام واصل التحويل المصرفي فقط)</label><input id="storePhone" class="phoneInput" placeholder="مثال: 0923456789" maxlength="15"><div id="storePhoneHelp" style="font-size:11px;color:var(--muted);margin-top:4px">💡 مخصص لإرسال واصل التحويل في حال رغب الزبون بالدفع عبر تحويل مصرفي</div><button type="button" id="storeChangePhoneBtn" onclick="openPhoneVerificationModal('', true)" style="display:none;margin-top:6px;padding:7px 12px;border-radius:10px;border:1.5px solid #10b981;background:#ecfdf5;color:#047857;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;align-items:center;gap:5px">🔄 تغيير وتوثيق رقم جديد (OTP)</button></div>
 
 <div class="field" id="storeReceiptPhoneField" style="display:none"><label>🧾 رقم واتساب استلام الإيصالات</label><input id="storeReceiptPhone" class="phoneInput" placeholder="218912345678" maxlength="15" oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,15)"><div style="font-size:11px;color:var(--muted);margin-top:4px">💡 الرقم اللي هيتبعتله إيصالات التحويل (لو فاضي هيستخدم رقم المتجر)</div></div>
 
@@ -1570,9 +1570,9 @@ window.openInbox = window.openInbox || function() {
 
 <div class="field" id="editStoreOwnerEmailField"><label>📧 البريد الإلكتروني لصاحب المتجر (اختياري)</label><input id="editStoreOwnerEmail" type="email" placeholder="owner@gmail.com (اختياري)" style="direction:ltr;text-align:left"><div style="font-size:11px;color:var(--muted);margin-top:4px">💡 يمكن تركه فارغاً إذا لم يكن لديه حساب</div></div>
 
-<div class="field" id="editStoreCallPhoneField" style="display:none"><label>📞 رقم الاتصال المباشر (لطلب الأوردر فقط)</label><input id="editStoreCallPhone" class="phoneInput" placeholder="مثال: 0912345678" maxlength="15" oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,15)"><div style="font-size:11px;color:var(--muted);margin-top:4px">💡 طلب الوجبات في المطاعم يكون عبر الاتصال الهاتفي المباشر فقط</div></div>
+<div class="field" id="editStoreCallPhoneField" style="display:none"><label>📞 رقم الاتصال المباشر (لطلب الأوردر فقط)</label><input id="editStoreCallPhone" class="phoneInput" placeholder="مثال: 0912345678" maxlength="15" oninput="this.value=this.value.replace(/[^0-9]/g,'').slice(0,15)"><div id="editStoreCallPhoneHelp" style="font-size:11px;color:var(--muted);margin-top:4px">💡 طلب الوجبات في المطاعم يكون عبر الاتصال الهاتفي المباشر برقمك الموثّق</div></div>
 
-<div class="field" id="editStorePhoneField"><label id="editStorePhoneLabel">🧾 رقم واتساب (لاستلام واصل التحويل المصرفي فقط)</label><input id="editStorePhone" class="phoneInput" placeholder="مثال: 0923456789" maxlength="15"><div id="editStorePhoneHelp" style="font-size:11px;color:var(--muted);margin-top:4px">💡 مخصص لإرسال واصل التحويل في حال رغب الزبون بالدفع عبر تحويل مصرفي</div></div>
+<div class="field" id="editStorePhoneField"><label id="editStorePhoneLabel">🧾 رقم واتساب (لاستلام واصل التحويل المصرفي فقط)</label><input id="editStorePhone" class="phoneInput" placeholder="مثال: 0923456789" maxlength="15"><div id="editStorePhoneHelp" style="font-size:11px;color:var(--muted);margin-top:4px">💡 مخصص لإرسال واصل التحويل في حال رغب الزبون بالدفع عبر تحويل مصرفي</div><button type="button" id="editStoreChangePhoneBtn" onclick="openPhoneVerificationModal('', true)" style="display:none;margin-top:6px;padding:7px 12px;border-radius:10px;border:1.5px solid #10b981;background:#ecfdf5;color:#047857;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;align-items:center;gap:5px">🔄 تغيير وتوثيق رقم جديد (OTP)</button></div>
 
 <div class="field"><label>📄 الوصف</label><textarea id="editStoreDescription" maxlength="500" rows="3" placeholder="نبذة عن المتجر..."></textarea></div>
 
@@ -1821,9 +1821,11 @@ window.openInbox = window.openInbox || function() {
 
   <div class="field" style="margin-bottom:8px">
 
-    <label style="font-size:11.5px;font-weight:700">رقم الهاتف للتواصل:</label>
+    <label style="font-size:11.5px;font-weight:700">رقم الهاتف الموثّق للتواصل:</label>
 
-    <input type="tel" id="restCustPhone" placeholder="09xxxxxxxx" dir="ltr" style="text-align:left;padding:8px 10px;font-size:13px;border-radius:8px;border:1px solid var(--border);width:100%;box-sizing:border-box;background:var(--card);color:var(--text)">
+    <input type="tel" id="restCustPhone" placeholder="09xxxxxxxx" dir="ltr" readonly style="text-align:left;padding:8px 10px;font-size:13px;border-radius:8px;border:1px solid var(--border);width:100%;box-sizing:border-box;background:var(--bg);color:var(--text);font-weight:800">
+
+    <div id="restCustAuthBox" style="margin-top:6px;font-size:11.5px;line-height:1.5;border-radius:8px;padding:7px 9px"></div>
 
   </div>
 
@@ -3957,7 +3959,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=277"></script>
+<script type="module" src="app.js?v=283"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
