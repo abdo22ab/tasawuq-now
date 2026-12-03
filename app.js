@@ -3615,8 +3615,135 @@ const LIBYA_CITY_COORDS = {
 
   "عين زارة": { lat: 32.8167, lng: 13.2667 },
 
-  "القره بوللي": { lat: 32.7500, lng: 13.7333 }
+  "القره بوللي": { lat: 32.7500, lng: 13.7333 },
 
+  "العزيزية": { lat: 32.5319, lng: 13.0175 },
+
+  "الماية": { lat: 32.7969, lng: 12.8897 },
+
+  "زلطن": { lat: 32.9489, lng: 11.8658 },
+
+  "الرياينة": { lat: 32.0369, lng: 12.3578 },
+
+  "الرجبان": { lat: 31.9500, lng: 12.1667 },
+
+  "الرحيبات": { lat: 31.8333, lng: 11.8833 },
+
+  "القلعة": { lat: 32.0086, lng: 12.4047 },
+
+  "ككلة": { lat: 32.0681, lng: 12.9508 },
+
+  "تيجي": { lat: 32.0117, lng: 11.3583 },
+
+  "الشقيقة": { lat: 31.4500, lng: 13.1000 },
+
+  "الأصابعة": { lat: 32.0333, lng: 12.8667 },
+
+  "ورشفانة": { lat: 32.7000, lng: 12.9500 },
+
+  "القواليش": { lat: 32.1667, lng: 12.7833 },
+
+  "الأبرق": { lat: 32.7950, lng: 21.9950 },
+
+  "القبة": { lat: 32.7617, lng: 22.2417 },
+
+  "الأبيار": { lat: 32.1900, lng: 20.5960 },
+
+  "سلوق": { lat: 31.6686, lng: 20.2528 },
+
+  "توكرة": { lat: 32.5333, lng: 20.5750 },
+
+  "قمينس": { lat: 31.6561, lng: 20.0172 },
+
+  "رأس لانوف": { lat: 30.4789, lng: 18.5667 },
+
+  "العقيلة": { lat: 30.2586, lng: 19.1986 },
+
+  "أمساعد": { lat: 31.5764, lng: 25.0439 },
+
+  "بنينة": { lat: 32.0964, lng: 20.2689 },
+
+  "مرادة": { lat: 29.2167, lng: 19.2000 },
+
+  "بن جواد": { lat: 30.8000, lng: 18.0833 },
+
+  "النوفلية": { lat: 30.7833, lng: 17.8333 },
+
+  "أبوقرين": { lat: 31.4333, lng: 15.2333 },
+
+  "الوشكة": { lat: 31.2667, lng: 15.4667 },
+
+  "هون": { lat: 29.1268, lng: 15.9477 },
+
+  "ودان": { lat: 29.1614, lng: 16.1394 },
+
+  "سوكنة": { lat: 29.0667, lng: 15.7833 },
+
+  "زلة": { lat: 28.5500, lng: 17.5500 },
+
+  "الجفرة": { lat: 29.1268, lng: 15.9477 },
+
+  "أوجلة": { lat: 29.1081, lng: 21.2869 },
+
+  "جالو": { lat: 29.0333, lng: 21.5500 },
+
+  "أوباري": { lat: 26.5922, lng: 12.7751 },
+
+  "مرزق": { lat: 25.9155, lng: 13.9184 },
+
+  "غات": { lat: 24.9633, lng: 10.1800 },
+
+  "الشاطئ": { lat: 27.5500, lng: 14.2700 },
+
+  "براك الشاطئ": { lat: 27.5494, lng: 14.2714 },
+
+  "تمنهنت": { lat: 27.2333, lng: 14.6333 },
+
+  "القطرون": { lat: 24.9500, lng: 14.6486 },
+
+  "تراغن": { lat: 25.9250, lng: 14.4167 },
+
+  "أدري": { lat: 27.4500, lng: 13.0500 },
+
+  "ربيانة": { lat: 24.2500, lng: 22.0000 },
+
+  "تازربو": { lat: 25.6667, lng: 21.1333 },
+
+  "الغريفة": { lat: 26.5167, lng: 12.9667 }
+
+};
+
+window.normalizeArabicCity = function(s){
+  return String(s || "")
+    .trim()
+    .replace(/[أإآ]/g, "ا")
+    .replace(/ة/g, "ه")
+    .replace(/\s+/g, " ");
+};
+
+window.getLibyaCityCoords = function(cityName){
+  const raw = String(cityName || "").trim();
+  if(!raw) return null;
+  if(LIBYA_CITY_COORDS[raw]) return LIBYA_CITY_COORDS[raw];
+  const norm = window.normalizeArabicCity(raw);
+  for(const [k, coords] of Object.entries(LIBYA_CITY_COORDS)){
+    if(window.normalizeArabicCity(k) === norm) return coords;
+  }
+  return null;
+};
+
+window.getNearestLibyaCity = function(lat, lng){
+  if(lat == null || lng == null || isNaN(lat) || isNaN(lng)) return { city: "", km: null };
+  let bestCity = "";
+  let bestKm = Infinity;
+  for(const [city, c] of Object.entries(LIBYA_CITY_COORDS)){
+    const d = calcHaversineKm(Number(lat), Number(lng), c.lat, c.lng);
+    if(d != null && d < bestKm){
+      bestKm = d;
+      bestCity = city;
+    }
+  }
+  return { city: bestCity, km: Number.isFinite(bestKm) ? bestKm : null };
 };
 
 window.userGpsCoords = null;
@@ -3693,9 +3820,11 @@ function getItemCoords(item, indexSeed = 0) {
 
   const cityName = (item?.city || "").trim();
 
-  const base = LIBYA_CITY_COORDS[cityName] || LIBYA_CITY_COORDS["مصراتة"] || { lat: 32.3754, lng: 15.0925 };
+  const base = (typeof window.getLibyaCityCoords === 'function' ? window.getLibyaCityCoords(cityName) : null) || LIBYA_CITY_COORDS[cityName] || null;
 
-  // توزيع واقعي داخل نطاق المدينة (بين 800 متر و 3.5 كم)
+  if (!base) return null;
+
+  // توزيع واقعي داخل نطاق المدينة
 
   let seed = indexSeed || 0;
 
@@ -3711,6 +3840,366 @@ function getItemCoords(item, indexSeed = 0) {
 
 }
 
+window._getPositionReliable = function() {
+  return new Promise((resolve) => {
+    if (!navigator.geolocation) {
+      resolve({ ok: false, code: 0, msg: "geolocation_unsupported" });
+      return;
+    }
+    const tryGet = (highAcc, timeoutMs) => new Promise((res) => {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => res({ ok: true, pos, highAccuracy: highAcc }),
+        (err) => res({ ok: false, code: err ? err.code : 2, msg: (err && err.message) || "gps_failed" }),
+        { enableHighAccuracy: highAcc, timeout: timeoutMs, maximumAge: highAcc ? 60000 : 300000 }
+      );
+    });
+    tryGet(true, 6000).then((first) => {
+      if (first.ok || first.code === 1) {
+        resolve(first);
+        return;
+      }
+      // إعادة المحاولة تلقائياً عبر تحديد الموقع بالشبكة/الواي فاي إذا تأخر الـ GPS الدقيق
+      tryGet(false, 10000).then(resolve);
+    });
+  });
+};
+
+window.reverseGeocodeLibya = async function(lat, lng) {
+  const nearGps = window.getNearestLibyaCity(lat, lng);
+  let areaParts = [];
+  let apiCity = "";
+  const allCities = (typeof LIBYA_CITIES !== "undefined")
+    ? Object.values(LIBYA_CITIES).flat().filter(x => typeof x === "string")
+    : Object.keys(LIBYA_CITY_COORDS);
+
+  const matchCityText = (txt) => {
+    const nt = window.normalizeArabicCity(txt || "");
+    if (!nt || nt.length < 2) return "";
+    let best = allCities.find(c => window.normalizeArabicCity(c) === nt);
+    if (best) return best;
+    best = allCities.find(c => {
+      const nc = window.normalizeArabicCity(c);
+      return nc.length >= 3 && (nt.includes(nc) || nc.includes(nt));
+    });
+    return best || "";
+  };
+
+  try {
+    const ctrl = new AbortController();
+    const tId = setTimeout(() => ctrl.abort(), 3500);
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${encodeURIComponent(lat)}&lon=${encodeURIComponent(lng)}&accept-language=ar`, { signal: ctrl.signal });
+    clearTimeout(tId);
+    if (res && res.ok) {
+      const data = await res.json();
+      const addr = data?.address || {};
+      const sub = addr.neighbourhood || addr.suburb || addr.quarter || addr.residential || addr.hamlet || "";
+      const dist = addr.city_district || addr.town || addr.village || "";
+      const cty = addr.city || addr.state_district || addr.state || "";
+      [sub, dist].forEach(p => { if (p && !areaParts.includes(p)) areaParts.push(p); });
+      apiCity = matchCityText(sub) || matchCityText(dist) || matchCityText(cty) || "";
+    }
+  } catch (e) {}
+
+  if (!apiCity && areaParts.length === 0) {
+    try {
+      const ctrl2 = new AbortController();
+      const tId2 = setTimeout(() => ctrl2.abort(), 3000);
+      const res2 = await fetch(`https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(lat)}&longitude=${encodeURIComponent(lng)}&localityLanguage=ar`, { signal: ctrl2.signal });
+      clearTimeout(tId2);
+      if (res2 && res2.ok) {
+        const d2 = await res2.json();
+        const loc = d2?.locality || "";
+        const cty2 = d2?.city || d2?.principalSubdivision || "";
+        if (loc) areaParts.push(loc);
+        apiCity = matchCityText(loc) || matchCityText(cty2) || "";
+      }
+    } catch (e2) {}
+  }
+
+  const finalCity = apiCity || nearGps.city || "";
+  const areaClean = areaParts.filter(Boolean).join("، ").trim();
+  return { city: finalCity, area: areaClean, nearKm: nearGps.km };
+};
+
+window.applyDetectedProfileLocation = function(city, area, coordsObj, persistDb = false) {
+  const cleanCity = String(city || "").trim();
+  const cleanArea = String(area || "").trim();
+  if (cleanCity) {
+    try { localStorage.setItem("tasawuq_user_city", cleanCity); } catch (e) {}
+    const uid = (typeof auth !== "undefined" && auth?.currentUser?.uid) || "";
+    if (uid) {
+      try {
+        localStorage.setItem("tasawuq_profile_city_" + uid, cleanCity);
+        if (cleanArea) localStorage.setItem("tasawuq_profile_area_" + uid, cleanArea);
+      } catch (e) {}
+      if (typeof myProfile !== "undefined" && myProfile) {
+        myProfile.city = cleanCity;
+        if (cleanArea) myProfile.area = cleanArea;
+      }
+    }
+  }
+  const accSel = document.getElementById("accountRegionSelect");
+  if (accSel && cleanCity && Array.from(accSel.options || []).some(o => o.value === cleanCity)) accSel.value = cleanCity;
+  const profSel = document.getElementById("myProfileCity");
+  if (profSel && cleanCity && Array.from(profSel.options || []).some(o => o.value === cleanCity)) profSel.value = cleanCity;
+  const profArea = document.getElementById("myProfileArea");
+  if (profArea && cleanArea && (!profArea.value || persistDb)) profArea.value = cleanArea;
+  const cartCity = document.getElementById("restCustCity");
+  if (cartCity && cleanCity && !cartCity.value && Array.from(cartCity.options || []).some(o => o.value === cleanCity)) cartCity.value = cleanCity;
+  if (persistDb && cleanCity && typeof window.saveMyRegion === "function") {
+    window.saveMyRegion(cleanCity, cleanArea, { silent: true, coords: coordsObj }).catch(() => {});
+  }
+};
+
+window.requestAppGpsLocationPromise = async function(showAlert = false) {
+  if (!navigator.geolocation) {
+    if (showAlert) showToast("❌ المتصفح لا يدعم تحديد الموقع", "error");
+    return { ok: false, code: 0, msg: "geolocation_unsupported" };
+  }
+  if (showAlert) showToast("⏳ جاري تحديد موقعك الجغرافي بدقة...", "info", 2200);
+  const res = await window._getPositionReliable();
+  if (!res.ok) {
+    console.warn("GPS error:", res);
+    window._lastGpsError = (res.code === 1) ? "denied" : "unavailable";
+    if (typeof updateGpsUI === "function") updateGpsUI();
+    if (showAlert) {
+      if (res.code === 1) {
+        showToast("🔒 إذن الموقع مرفوض من المتصفح! اضغط على أيقونة القفل بجانب رابط الموقع واختر (السماح بالموقع).", "error", 5500);
+      } else {
+        showToast("⚠️ تعذر التقاط إشارة GPS حالياً — تأكد من تفعيل الموقع في جهازك أو اختر منطقتك يدوياً.", "warn", 4500);
+      }
+    }
+    return res;
+  }
+
+  window._lastGpsError = null;
+  const lat = res.pos.coords.latitude;
+  const lng = res.pos.coords.longitude;
+  const acc = res.pos.coords.accuracy ? Math.round(res.pos.coords.accuracy) : null;
+  const geo = await window.reverseGeocodeLibya(lat, lng);
+  const coords = {
+    lat,
+    lng,
+    city: geo.city || "",
+    area: geo.area || "",
+    accuracy: acc,
+    timestamp: Date.now()
+  };
+  window.userGpsCoords = coords;
+  try {
+    localStorage.setItem("user_gps_coords", JSON.stringify(coords));
+    localStorage.setItem("gps_prompt_last_time", String(Date.now()));
+  } catch (e) {}
+
+  window.applyDetectedProfileLocation(coords.city, coords.area, coords, true);
+  if (typeof updateGpsUI === "function") updateGpsUI();
+  if (showAlert) {
+    const label = coords.city ? `${coords.city}${coords.area && coords.area !== coords.city ? " — " + coords.area : ""}` : "موقعك الحالي";
+    showToast(`✅ تم تحديد موقعك بدقة: ${label}`, "success", 3200);
+  }
+  return { ok: true, coords, city: coords.city, area: coords.area };
+};
+
+// تحديد موقع ومدينة المستخدم الفعلية (من اختيار المدينة أو GPS الحقيقي أو مدينة الملف الشخصي أو المدينة المحفوظة)
+window.getUserEffectiveLocation = function(overrideCity = "") {
+  const realGps = (window.userGpsCoords && !window.userGpsCoords.isDefault && window.userGpsCoords.lat != null && window.userGpsCoords.lng != null)
+    ? window.userGpsCoords
+    : null;
+  const gpsNear = realGps ? window.getNearestLibyaCity(realGps.lat, realGps.lng) : { city: "", km: null };
+  const explicitCity = (overrideCity && overrideCity !== "الكل")
+    ? String(overrideCity).trim()
+    : ((typeof currentCity !== "undefined" && currentCity && currentCity !== "الكل") ? String(currentCity).trim() : "");
+  const profileCity = (typeof myProfile !== "undefined" && myProfile && myProfile.city) ? String(myProfile.city).trim() : "";
+  let savedCity = "";
+  try {
+    const uid = (typeof auth !== "undefined" && auth?.currentUser?.uid) || "";
+    savedCity = localStorage.getItem("tasawuq_user_city")
+      || (uid ? localStorage.getItem("tasawuq_profile_city_" + uid) : "")
+      || localStorage.getItem("tasawuq_gps_city")
+      || "";
+  } catch (e) {}
+
+  if (explicitCity) {
+    const cCoords = window.getLibyaCityCoords(explicitCity);
+    if (cCoords) {
+      return { city: explicitCity, lat: cCoords.lat, lng: cCoords.lng, source: "filter", hasRealGps: !!realGps, gpsCity: realGps?.city || gpsNear.city || "", gpsLat: realGps?.lat ?? null, gpsLng: realGps?.lng ?? null };
+    }
+  }
+  if (realGps) {
+    return { city: realGps.city || gpsNear.city || profileCity || savedCity || "", lat: realGps.lat, lng: realGps.lng, source: "gps", hasRealGps: true, gpsCity: realGps.city || gpsNear.city || "", gpsLat: realGps.lat, gpsLng: realGps.lng };
+  }
+  const fallbackCity = profileCity || savedCity;
+  if (fallbackCity) {
+    const sCoords = window.getLibyaCityCoords(fallbackCity);
+    if (sCoords) {
+      return { city: fallbackCity, lat: sCoords.lat, lng: sCoords.lng, source: profileCity ? "profile" : "saved", hasRealGps: false, gpsCity: "", gpsLat: null, gpsLng: null };
+    }
+  }
+  return { city: "", lat: null, lng: null, source: "none", hasRealGps: false, gpsCity: "", gpsLat: null, gpsLng: null };
+};
+
+window.MAX_RESTAURANT_ORDER_KM = 60;
+
+window.sortRestaurantsByProximity = function(rests) {
+  if (!Array.isArray(rests) || rests.length === 0) return [];
+  const loc = window.getUserEffectiveLocation();
+  const normUserCity = loc.city ? window.normalizeArabicCity(loc.city) : "";
+
+  const decorated = rests.map((s) => {
+    if (!s) return s;
+    const sCity = String(s.city || "").trim();
+    const sameCity = !!(normUserCity && sCity && window.normalizeArabicCity(sCity) === normUserCity);
+    const sCoords = getItemCoords(s);
+    const distKm = (loc.lat != null && loc.lng != null && sCoords)
+      ? calcHaversineKm(loc.lat, loc.lng, sCoords.lat, sCoords.lng)
+      : null;
+    s._distKm = distKm;
+    s._sameCity = sameCity;
+    return s;
+  });
+
+  if (!normUserCity && loc.lat == null) return decorated;
+
+  return decorated.slice().sort((a, b) => {
+    const sa = a._sameCity ? 0 : 1;
+    const sb = b._sameCity ? 0 : 1;
+    if (sa !== sb) return sa - sb;
+
+    const da = (a._distKm != null) ? a._distKm : 99999;
+    const db = (b._distKm != null) ? b._distKm : 99999;
+    if (Math.abs(da - db) > 0.5) return da - db;
+
+    const va = a.verified ? 1 : 0;
+    const vb = b.verified ? 1 : 0;
+    if (va !== vb) return vb - va;
+
+    return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+  });
+};
+
+window.extractCityMentionFromAddress = function(addressText, storeCity) {
+  const normAddr = window.normalizeArabicCity(addressText || "");
+  if (!normAddr || normAddr.length < 3) return null;
+  const normStoreCity = window.normalizeArabicCity(storeCity || "");
+  const storeCoords = window.getLibyaCityCoords(storeCity);
+  for (const city of Object.keys(LIBYA_CITY_COORDS)) {
+    const normC = window.normalizeArabicCity(city);
+    if (!normC || normC.length < 3 || normC === normStoreCity) continue;
+    // مطابقة كلمة المدينة في العنوان لتجنب التطابق الجزئي الخاطئ
+    const regex = new RegExp(`(^|[\\s،,.-])${normC.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[\\s،,.-])`);
+    if (regex.test(normAddr)) {
+      const cCoords = LIBYA_CITY_COORDS[city];
+      const dist = (storeCoords && cCoords) ? calcHaversineKm(storeCoords.lat, storeCoords.lng, cCoords.lat, cCoords.lng) : null;
+      if (dist == null || dist > window.MAX_RESTAURANT_ORDER_KM) {
+        return { city, distKm: dist };
+      }
+    }
+  }
+  return null;
+};
+
+window.checkRestaurantCustomerProximity = async function(store, opts = {}) {
+  if (!store) return { ok: true };
+  const storeCity = String(store.city || "").trim();
+  const storeCoords = getItemCoords(store);
+  const selectedCustCity = String(opts.custCity || document.getElementById("restCustCity")?.value || "").trim();
+  const addressText = String(opts.address || document.getElementById("restCustAddress")?.value || "").trim();
+  const filterCity = (typeof currentCity !== "undefined" && currentCity && currentCity !== "الكل") ? String(currentCity).trim() : "";
+
+  const isTooFar = (cityA, coordsA) => {
+    if (!storeCity && !storeCoords) return null;
+    if (cityA && storeCity && window.normalizeArabicCity(cityA) === window.normalizeArabicCity(storeCity)) {
+      return null;
+    }
+    const ca = coordsA || window.getLibyaCityCoords(cityA);
+    if (ca && storeCoords) {
+      const km = calcHaversineKm(ca.lat, ca.lng, storeCoords.lat, storeCoords.lng);
+      if (km != null && km > window.MAX_RESTAURANT_ORDER_KM) return km;
+      return null;
+    }
+    if (cityA && storeCity && window.normalizeArabicCity(cityA) !== window.normalizeArabicCity(storeCity)) {
+      return 999;
+    }
+    return null;
+  };
+
+  // 1) فحص المدينة المختارة في سلة المطعم أو فلتر المدينة
+  const checkCity = selectedCustCity || filterCity;
+  if (checkCity) {
+    const cityFarKm = isTooFar(checkCity, null);
+    if (cityFarKm != null) {
+      return {
+        ok: false,
+        reason: "city_mismatch",
+        userCity: checkCity,
+        storeCity,
+        distKm: cityFarKm,
+        msg: `🚫 لا يمكنك الطلب من "${store.name || "المطعم"}" لأن المطعم في (${storeCity}) وأنت في (${checkCity})${cityFarKm < 900 ? " — المسافة حوالي " + Math.round(cityFarKm) + " كم" : ""}. لمنع الطلبيات الوهمية، اطلب من مطعم في مدينتك فقط.`
+      };
+    }
+  }
+
+  // 2) فحص ما إذا كان العنوان المكتوب يذكر مدينة بعيدة (مثل كتابة طرابلس لمطعم في مصراتة)
+  if (addressText) {
+    const mentioned = window.extractCityMentionFromAddress(addressText, storeCity);
+    if (mentioned) {
+      return {
+        ok: false,
+        reason: "address_city_mismatch",
+        userCity: mentioned.city,
+        storeCity,
+        distKm: mentioned.distKm,
+        msg: `🚫 عنوان التوصيل يذكر مدينة (${mentioned.city}) بينما المطعم في (${storeCity}). لا يُسمح بالطلب بين المدن البعيدة لمنع الطلبيات الوهمية.`
+      };
+    }
+  }
+
+  // 3) التحقق الجغرافي الفعلي بالـ GPS إذا طُلب عند إرسال الطلب أو الاتصال
+  let realGps = (window.userGpsCoords && !window.userGpsCoords.isDefault && window.userGpsCoords.lat != null && window.userGpsCoords.lng != null)
+    ? window.userGpsCoords
+    : null;
+
+  if (!realGps && opts.requireGpsOnOrder) {
+    const gpsAttempt = await window.requestAppGpsLocationPromise(false);
+    if (gpsAttempt.ok && gpsAttempt.coords) {
+      realGps = gpsAttempt.coords;
+    } else if (gpsAttempt.code === 1) {
+      return {
+        ok: false,
+        reason: "gps_denied",
+        storeCity,
+        msg: `📍 لتأكيد قربك من مطعم (${storeCity}) ومنع الطلبيات الوهمية، يجب السماح بتحديد الموقع الجغرافي (GPS) من المتصفح ثم المحاولة مجدداً.`
+      };
+    }
+  }
+
+  if (realGps && storeCoords) {
+    const nearGps = window.getNearestLibyaCity(realGps.lat, realGps.lng);
+    const gpsKm = calcHaversineKm(realGps.lat, realGps.lng, storeCoords.lat, storeCoords.lng);
+    if (gpsKm != null && gpsKm > window.MAX_RESTAURANT_ORDER_KM) {
+      return {
+        ok: false,
+        reason: "gps_mismatch",
+        userCity: nearGps.city || "موقعك الحالي",
+        storeCity,
+        distKm: gpsKm,
+        msg: `🚫 لا يمكنك الطلب من مطعم في (${storeCity})! موقعك الجغرافي الحالي (${nearGps.city || "بعيد"}) يبعد حوالي ${Math.round(gpsKm)} كم عن المطعم. يُسمح بالطلب من المطاعم القريبة في نطاق مدينتك فقط.`
+      };
+    }
+  }
+
+  if (opts.requireCitySelected && !checkCity && !realGps) {
+    return {
+      ok: false,
+      reason: "city_required",
+      storeCity,
+      msg: `📍 يرجى تحديد مدينتك الحالية (أو تفعيل GPS) للتأكد من قربك من مطعم (${storeCity}) قبل إرسال الطلب.`
+    };
+  }
+
+  return { ok: true, storeCity, userCity: (realGps ? (window.getNearestLibyaCity(realGps.lat, realGps.lng).city || checkCity) : checkCity) };
+};
+
 // استرجاع الـ GPS المحفوظ بهدوء دون إظهار أي نافذة حظر أو إبطاء التطبيق
 window.checkAndAutoRequestGps = function() {
   try {
@@ -3723,67 +4212,7 @@ window.checkAndAutoRequestGps = function() {
 };
 
 window.requestAppGpsLocation = function(showAlert = false) {
-
-  if (!navigator.geolocation) {
-
-    if (showAlert) showToast("❌ المتصفح لا يدعم تحديد الموقع", "error");
-
-    return;
-
-  }
-
-  if (showAlert) showToast("⏳ جاري تحديد موقعك الجغرافي بدقة...", "info");
-
-  navigator.geolocation.getCurrentPosition(
-
-    (pos) => {
-
-      const coords = {
-
-        lat: pos.coords.latitude,
-
-        lng: pos.coords.longitude,
-
-        timestamp: Date.now()
-
-      };
-
-      window.userGpsCoords = coords;
-
-      try {
-
-        localStorage.setItem("user_gps_coords", JSON.stringify(coords));
-
-        localStorage.setItem("gps_prompt_last_time", String(Date.now()));
-
-      } catch (e) {}
-
-      updateGpsUI();
-
-      if (showAlert) showToast("✅ تم تفعيل موقعك وحساب المسافات بدقة!", "success");
-
-    },
-
-    (err) => {
-
-      console.warn("GPS error:", err);
-
-      if (!window.userGpsCoords) {
-
-        window.userGpsCoords = { lat: 32.3754, lng: 15.0925, isDefault: true };
-
-      }
-
-      updateGpsUI();
-
-      if (showAlert) showToast("📍 تم تعيين موقع تقريبي بناءً على مدينتك", "info");
-
-    },
-
-    { enableHighAccuracy: true, timeout: 8000, maximumAge: 300000 }
-
-  );
-
+  return window.requestAppGpsLocationPromise(showAlert);
 };
 
 function updateGpsUI() {
@@ -3792,7 +4221,23 @@ function updateGpsUI() {
 
   const text = document.getElementById("accountGpsStatusText");
 
+  const profInfo = document.getElementById("profileGpsLiveInfo");
+
+  const accSel = document.getElementById("accountRegionSelect");
+
+  const eff = (typeof window.getUserEffectiveLocation === "function") ? window.getUserEffectiveLocation() : { city: "", hasRealGps: false };
+
+  if (accSel && eff.city && Array.from(accSel.options || []).some(o => o.value === eff.city)) {
+    accSel.value = eff.city;
+  }
+
   if (window.userGpsCoords && !window.userGpsCoords.isDefault) {
+
+    const gCity = window.userGpsCoords.city || eff.city || "";
+
+    const gArea = window.userGpsCoords.area || "";
+
+    const locStr = [gCity, (gArea && gArea !== gCity ? gArea : "")].filter(Boolean).join(" — ");
 
     if (badge) {
 
@@ -3804,17 +4249,69 @@ function updateGpsUI() {
 
     }
 
-    if (text) text.textContent = "تم تحديد موقعك بدقة وحساب المسافات بالكيلومتر";
+    if (text) {
+
+      text.textContent = locStr
+
+        ? `موقعك الحالي: ${locStr} (اضغط للتحديث)`
+
+        : "تم تحديد موقعك بدقة وحساب المسافات بالكيلومتر";
+
+    }
+
+    if (profInfo) {
+
+      profInfo.style.color = "#15803d";
+
+      profInfo.textContent = locStr
+
+        ? `✅ تم التقاط موقعك بالـ GPS: ${locStr}`
+
+        : "✅ تم تحديد إحداثيات الـ GPS بدقة.";
+
+    }
+
+  } else if (window._lastGpsError === "denied") {
+
+    if (badge) {
+
+      badge.textContent = "ممنوع 🔒";
+
+      badge.style.background = "#fef2f2";
+
+      badge.style.color = "#dc2626";
+
+    }
+
+    if (text) text.textContent = "إذن الموقع مغلق من المتصفح — فعّله أو اختر منطقتك بالأسفل";
+
+    if (profInfo) {
+
+      profInfo.style.color = "#dc2626";
+
+      profInfo.textContent = "🔒 إذن الموقع مرفوض في المتصفح — اسمح بالموقع أو اختر منطقتك يدوياً.";
+
+    }
 
   } else {
 
     if (badge) {
 
-      badge.textContent = "تحديث 🔄";
+      badge.textContent = "تحديد 🎯";
 
-      badge.style.background = "#f1f5f9";
+      badge.style.background = "#e0f2fe";
 
-      badge.style.color = "#64748b";
+      badge.style.color = "#0284c7";
+
+    }
+
+    if (text) {
+
+      text.textContent = eff.city
+
+        ? `منطقتك المحفوظة: ${eff.city} — اضغط لتفعيل الـ GPS`
+
+        : "اضغط لتحديد موقعك بدقة بالـ GPS";
 
     }
 
@@ -3823,6 +4320,12 @@ function updateGpsUI() {
   if (typeof renderNearbyUsers === "function") renderNearbyUsers();
 
   if (typeof renderNearbyAds === "function") renderNearbyAds();
+
+  if (typeof renderStoresList === "function") renderStoresList();
+
+  if (typeof home !== "undefined" && home && !home.classList.contains("hidden") && typeof renderPosts === "function") renderPosts();
+
+  if (typeof renderCartUI === "function" && !document.getElementById("cartOverlay")?.classList.contains("hidden")) renderCartUI();
 
 }
 
@@ -4993,7 +5496,19 @@ window.backFromForm=()=>{
 
 window.focusSearchInHome=()=>{openCategory("الكل");setTimeout(()=>{const i=document.getElementById("searchInput");if(i)i.focus();},200);};
 
-window.filterCityCat=()=>{const v=document.getElementById("cityFilterCat").value;document.getElementById("cityFilter").value=v;currentCity=v;openCategory("الكل");setTimeout(()=>{document.getElementById("cityFilter").value=v;currentCity=v;renderPosts();},100);};
+window.setUserSelectedCity=(cityVal)=>{
+  const v=String(cityVal||"").trim();
+  if(v && v!=="الكل"){
+    try{localStorage.setItem("tasawuq_user_city",v);}catch(e){}
+  }
+  const cf=document.getElementById("cityFilter");
+  const cfc=document.getElementById("cityFilterCat");
+  if(cf && (v==="الكل" || Array.from(cf.options).some(o=>o.value===v))) cf.value=v||"الكل";
+  if(cfc && (v==="الكل" || Array.from(cfc.options).some(o=>o.value===v))) cfc.value=v||"الكل";
+  if(v) currentCity=v;
+};
+
+window.filterCityCat=()=>{const v=document.getElementById("cityFilterCat").value;window.setUserSelectedCity(v);openCategory("الكل");setTimeout(()=>{document.getElementById("cityFilter").value=v;currentCity=v;renderPosts();},100);};
 
 window.setSort=(type)=>{
 
@@ -5828,6 +6343,22 @@ function sortPosts(arr){
     const ff=featuredFirst(a,b);
 
     if(ff!==0)return ff;
+
+    if(currentSort==="newest" && a.isRestaurantStructure && b.isRestaurantStructure){
+
+      const sa=a._restSameCity?0:1;
+
+      const sb=b._restSameCity?0:1;
+
+      if(sa!==sb)return sa-sb;
+
+      const da=(a._restDistKm!=null)?a._restDistKm:99999;
+
+      const db=(b._restDistKm!=null)?b._restDistKm:99999;
+
+      if(Math.abs(da-db)>0.5)return da-db;
+
+    }
 
     switch(currentSort){
 
@@ -7957,6 +8488,12 @@ if(isRestaurantCategory(currentCategory)){
 
   }
 
+  if(typeof window.sortRestaurantsByProximity==="function"){
+
+    approvedRests=window.sortRestaurantsByProximity(approvedRests);
+
+  }
+
   if(approvedRests.length===0){
 
     postsBox.innerHTML=buildEmptyState('🍽️','لا توجد مطاعم مطابقة','تصفح باقي الأقسام أو امسح البحث','🏠 كل الأقسام','showCategoriesScreen()',true);
@@ -7965,9 +8502,17 @@ if(isRestaurantCategory(currentCategory)){
 
   }
 
+  const effLoc=(typeof window.getUserEffectiveLocation==="function")?window.getUserEffectiveLocation():{city:"",hasRealGps:false};
+
+  const proxHintHtml=effLoc.city
+    ? `<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:12px;font-weight:800;margin-bottom:8px"><span>📍 المطاعم الأقرب إلى (${escapeHtml(effLoc.city)}) تظهر أولاً — الطلب محصور بمطاعم مدينتك</span><button type="button" onclick="window.requestAppGpsLocationPromise(true)" style="border:none;background:#059669;color:#fff;padding:4px 10px;border-radius:8px;font-size:11px;font-weight:800;cursor:pointer;font-family:inherit">🎯 تحديث GPS</button></div>`
+    : `<div style="grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:8px 12px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:12px;font-weight:800;margin-bottom:8px"><span>📍 فعّل الموقع الجغرافي (GPS) أو اختر مدينتك لظهور المطاعم القريبة أولاً</span><button type="button" onclick="window.requestAppGpsLocationPromise(true)" style="border:none;background:#d97706;color:#fff;padding:4px 10px;border-radius:8px;font-size:11px;font-weight:800;cursor:pointer;font-family:inherit">🎯 تحديد موقعي</button></div>`;
+
   postsBox.innerHTML=`
 
-    <div style="grid-column:1/-1;font-size:15px;font-weight:900;color:var(--text);margin-bottom:12px">🍽️ دليل المطاعم والمأكولات (${approvedRests.length})</div>
+    <div style="grid-column:1/-1;font-size:15px;font-weight:900;color:var(--text);margin-bottom:8px">🍽️ دليل المطاعم والمأكولات (${approvedRests.length})</div>
+
+    ${proxHintHtml}
 
     ${approvedRests.map(s=>renderRestaurantStructureCard(s,'home')).join("")}
 
@@ -8153,6 +8698,12 @@ if(currentCategory==="الكل" && !currentStoreFilter && !showOnlyFavorites && 
 
   }
 
+  if(typeof window.sortRestaurantsByProximity==="function"){
+
+    approvedRests=window.sortRestaurantsByProximity(approvedRests);
+
+  }
+
   approvedRests.forEach(s=>{
 
     let restTime=Number(s.createdAt)||Number(s.approvedAt)||0;
@@ -8172,6 +8723,10 @@ if(currentCategory==="الكل" && !currentStoreFilter && !showOnlyFavorites && 
       isRestaurantStructure:true,
 
       storeData:s,
+
+      _restSameCity:!!s._sameCity,
+
+      _restDistKm:s._distKm!=null?s._distKm:null,
 
       id:'store_'+s.id,
 
@@ -10040,6 +10595,68 @@ window.ensureRestaurantOrderOtpVerified = function(setCartPending = true){
   };
 };
 
+window.updateRestCartProximityUI = async function(storeObj){
+  const noteEl = document.getElementById("restCustProximityNote");
+  const citySel = document.getElementById("restCustCity");
+  if(!noteEl) return;
+  const store = storeObj || (typeof allStores !== 'undefined' ? allStores.find(s => s.id === cart?.storeId) : null);
+  if(!store){ noteEl.innerHTML = ""; return; }
+  const res = await window.checkRestaurantCustomerProximity(store, {
+    custCity: citySel ? citySel.value : "",
+    address: document.getElementById("restCustAddress")?.value || "",
+    requireGpsOnOrder: false,
+    requireCitySelected: false
+  });
+  if(!res.ok){
+    noteEl.style.background = "#fef2f2";
+    noteEl.style.border = "1px solid #fecaca";
+    noteEl.style.color = "#b91c1c";
+    noteEl.innerHTML = escapeHtml(res.msg);
+    return;
+  }
+  const eff = window.getUserEffectiveLocation(citySel ? citySel.value : "");
+  if(eff.city || eff.hasRealGps){
+    noteEl.style.background = "#ecfdf5";
+    noteEl.style.border = "1px solid #a7f3d0";
+    noteEl.style.color = "#065f46";
+    noteEl.innerHTML = `✅ نطاق التوصيل متطابق: أنت في (${escapeHtml(eff.city || "موقعك")}) والمطعم في (${escapeHtml(store.city || eff.city || "")}).`;
+  } else {
+    noteEl.style.background = "#fffbeb";
+    noteEl.style.border = "1px solid #fde68a";
+    noteEl.style.color = "#92400e";
+    noteEl.innerHTML = `📍 المطعم في (<b>${escapeHtml(store.city || "غير محدد")}</b>) — اختر مدينتك أو اضغط "تحديد موقعي" لتأكيد قربك قبل الإرسال.`;
+  }
+};
+
+window.onRestCustCityChange = function(){
+  const citySel = document.getElementById("restCustCity");
+  const val = citySel ? String(citySel.value || "").trim() : "";
+  if(val && typeof window.setUserSelectedCity === 'function'){
+    window.setUserSelectedCity(val);
+    if(typeof renderStoresList === 'function') renderStoresList();
+  }
+  window.updateRestCartProximityUI();
+};
+
+window.verifyRestCartGps = async function(){
+  const btn = event?.target;
+  const old = btn ? btn.textContent : "";
+  if(btn){ btn.disabled = true; btn.textContent = "⏳"; }
+  try{
+    const res = await window.requestAppGpsLocationPromise(true);
+    if(res && res.ok && res.city){
+      const citySel = document.getElementById("restCustCity");
+      if(citySel && Array.from(citySel.options).some(o => o.value === res.city)){
+        citySel.value = res.city;
+      }
+      if(typeof window.setUserSelectedCity === 'function') window.setUserSelectedCity(res.city);
+    }
+    await window.updateRestCartProximityUI();
+  } finally {
+    if(btn){ btn.disabled = false; btn.textContent = old; }
+  }
+};
+
 window.handleRestaurantCallOrder = function(event, phoneRaw, targetId, targetType = 'store'){
   if(event){
     event.preventDefault();
@@ -10052,10 +10669,30 @@ window.handleRestaurantCallOrder = function(event, phoneRaw, targetId, targetTyp
     showToast("⚠️ رقم الهاتف غير متوفر", "warn");
     return false;
   }
-  if(targetId && typeof incrementWhatsappClick === 'function'){
-    try { incrementWhatsappClick(targetId, targetType); } catch(e){}
+  let targetStore = null;
+  if(targetType === 'store' && targetId && typeof allStores !== 'undefined'){
+    targetStore = allStores.find(s => s.id === targetId) || null;
+  } else if(targetType === 'post' && targetId && typeof allPosts !== 'undefined'){
+    const postObj = allPosts.find(p => p.id === targetId);
+    if(postObj && postObj.storeId && typeof allStores !== 'undefined'){
+      targetStore = allStores.find(s => s.id === postObj.storeId) || { city: postObj.city || "", name: postObj.storeName || postObj.title || "المطعم" };
+    } else if(postObj){
+      targetStore = { city: postObj.city || "", name: postObj.storeName || postObj.title || "المطعم" };
+    }
   }
-  window.location.href = `tel:${formatCallPhone(clean)}`;
+  (async () => {
+    if(targetStore && typeof window.checkRestaurantCustomerProximity === 'function'){
+      const prox = await window.checkRestaurantCustomerProximity(targetStore, { requireGpsOnOrder: true, requireCitySelected: true });
+      if(!prox.ok){
+        showToast(prox.msg, "error", 6000);
+        return;
+      }
+    }
+    if(targetId && typeof incrementWhatsappClick === 'function'){
+      try { incrementWhatsappClick(targetId, targetType); } catch(e){}
+    }
+    window.location.href = `tel:${formatCallPhone(clean)}`;
+  })();
   return false;
 };
 
@@ -10189,6 +10826,21 @@ function renderCartUI(){
       }
     }
 
+    const citySel = document.getElementById("restCustCity");
+    if(citySel){
+      if(citySel.options.length <= 1 && typeof LIBYA_CITIES !== "undefined"){
+        const g = Object.entries(LIBYA_CITIES).map(([r,c])=>`<optgroup label="${r}">${c.map(x=>`<option value="${x}">${x}</option>`).join("")}</optgroup>`).join("");
+        citySel.innerHTML = `<option value="">اختر مدينتك للتأكد من القرب</option>${g}`;
+      }
+      if(!citySel.value){
+        const effLoc = (typeof window.getUserEffectiveLocation === "function") ? window.getUserEffectiveLocation() : { city: "" };
+        if(effLoc.city && Array.from(citySel.options).some(o => o.value === effLoc.city)){
+          citySel.value = effLoc.city;
+        }
+      }
+    }
+    if(typeof window.updateRestCartProximityUI === "function") window.updateRestCartProximityUI(store);
+
     if(sendRestBtn)sendRestBtn.classList.remove("hidden");
 
     if(callBtn)callBtn.classList.remove("hidden");
@@ -10230,6 +10882,22 @@ window.addToCart=async(postId,event)=>{
   const store=allStores.find(s=>s.id===p.storeId);
 
   const isRestaurant=isRestaurantStore(store)||isRestaurantCategory(p.category);
+
+  if(isRestaurant && typeof window.checkRestaurantCustomerProximity === "function"){
+
+    const targetStoreObj = store || { id: p.storeId, name: p.storeName || "المطعم", city: p.city || "" };
+
+    const quickProx = await window.checkRestaurantCustomerProximity(targetStoreObj, { requireGpsOnOrder: false, requireCitySelected: false });
+
+    if(!quickProx.ok){
+
+      showToast(quickProx.msg, "error", 6000);
+
+      return;
+
+    }
+
+  }
 
   const storeName=p.storeName||(store?store.name:(isRestaurant?"مطعم":"متجر"));
 
@@ -10313,7 +10981,7 @@ window.clearCart=()=>{
 
 };
 
-window.sendCartToWhats=()=>{
+window.sendCartToWhats=async()=>{
 
   if(cart.items.length===0){showToast("السلة فاضية!","warn");return;}
 
@@ -10335,6 +11003,16 @@ window.sendCartToWhats=()=>{
       ? window.ensureRestaurantOrderOtpVerified(true)
       : { me: auth.currentUser };
     if(!authCheck) return;
+
+    if(typeof window.checkRestaurantCustomerProximity === 'function'){
+      const prox = await window.checkRestaurantCustomerProximity(store, {
+        custCity: document.getElementById("restCustCity")?.value || "",
+        address: document.getElementById("restCustAddress")?.value || "",
+        requireGpsOnOrder: true,
+        requireCitySelected: true
+      });
+      if(!prox.ok){ showToast(prox.msg, "error", 6000); return; }
+    }
 
     let lines=cart.items.map((item,i)=>{const qty=item.qty||1;const sub=(item.price||0)*qty;return `${i+1}. ${item.title} × ${qty} = ${formatPrice(sub)} د.ل`;}).join("\n");
 
@@ -10358,7 +11036,7 @@ window.sendCartToWhats=()=>{
 
 };
 
-window.sendCartToCall=()=>{
+window.sendCartToCall=async()=>{
 
   if(cart.items.length===0){showToast("السلة فاضية!","warn");return;}
 
@@ -10366,6 +11044,17 @@ window.sendCartToCall=()=>{
     ? window.ensureRestaurantOrderOtpVerified(true)
     : { me: auth.currentUser };
   if(!authCheck) return;
+
+  const store=allStores.find(s=>s.id===cart.storeId);
+  if(typeof window.checkRestaurantCustomerProximity === 'function'){
+    const prox = await window.checkRestaurantCustomerProximity(store, {
+      custCity: document.getElementById("restCustCity")?.value || "",
+      address: document.getElementById("restCustAddress")?.value || "",
+      requireGpsOnOrder: true,
+      requireCitySelected: true
+    });
+    if(!prox.ok){ showToast(prox.msg, "error", 6000); return; }
+  }
 
   if(!cart.storePhone){showToast("⚠️ لا يوجد رقم هاتف للمطعم","warn");return;}
 
@@ -10555,6 +11244,24 @@ window.submitRestaurantDirectOrder=async()=>{
 
   if(deliveryType==="delivery" && !address){showToast("⚠️ يرجى كتابة عنوان التوصيل والحي","warn");return;}
 
+  const targetStoreForProx = allStores.find(s => s.id === cart.storeId);
+  const custCityInputVal = (document.getElementById("restCustCity")?.value || "").trim();
+  let resolvedCustomerCity = custCityInputVal;
+  if(typeof window.checkRestaurantCustomerProximity === "function"){
+    const prox = await window.checkRestaurantCustomerProximity(targetStoreForProx, {
+      custCity: custCityInputVal,
+      address: address,
+      requireGpsOnOrder: true,
+      requireCitySelected: true
+    });
+    if(!prox.ok){
+      showToast(prox.msg, "error", 6500);
+      if(typeof window.updateRestCartProximityUI === "function") window.updateRestCartProximityUI(targetStoreForProx);
+      return;
+    }
+    resolvedCustomerCity = prox.userCity || custCityInputVal || targetStoreForProx?.city || "";
+  }
+
   const btn=document.getElementById("cartSendRestBtn");
 
   if(btn){btn.disabled=true;btn.textContent="⏳ جاري إرسال الطلبية للكاشير...";}
@@ -10580,6 +11287,7 @@ window.submitRestaurantDirectOrder=async()=>{
       customerUid: authCheck.me.uid,
       customerName: custName,
       customerPhone: custPhone,
+      customerCity: resolvedCustomerCity || "",
       deliveryType: deliveryType,
       deliveryAddress: address,
       notes: notes,
@@ -13376,6 +14084,10 @@ window.openStores=(mode='stores',skipHistory)=>{
   if(!unsubStores) startStoresListener();
   if(typeof window.syncAllStorePosts === 'function') window.syncAllStorePosts();
 
+  if(window._storesFilterMode === 'restaurants' && (!window.userGpsCoords || window.userGpsCoords.isDefault) && typeof window.requestAppGpsLocationPromise === 'function'){
+    window.requestAppGpsLocationPromise(false).then(r => { if(r && r.ok && typeof renderStoresList === 'function') renderStoresList(); }).catch(()=>{});
+  }
+
   renderStoresList();
 
   window.scrollTo(0,0);
@@ -13402,6 +14114,16 @@ function renderRestaurantStructureCard(s, backTo='home'){
 
   const restCallNumber=s.callPhone||s.phone;
 
+  let proxPill='';
+  if(s._sameCity){
+    const dStr=s._distKm!=null?(s._distKm<1?'أقل من 1 كم':`${Math.round(s._distKm)} كم`):'';
+    proxPill=`<span style="background:#dcfce7;color:#15803d;padding:2px 8px;border-radius:999px;font-weight:800;font-size:11px">✅ في نطاقك${dStr?' • '+dStr:''}</span>`;
+  } else if(s._distKm!=null && s._distKm <= (window.MAX_RESTAURANT_ORDER_KM||60)){
+    proxPill=`<span style="background:#e0f2fe;color:#0369a1;padding:2px 8px;border-radius:999px;font-weight:800;font-size:11px">🚗 قريب • ${Math.round(s._distKm)} كم</span>`;
+  } else if(s._distKm!=null){
+    proxPill=`<span style="background:#fef2f2;color:#b91c1c;padding:2px 8px;border-radius:999px;font-weight:800;font-size:11px">🚫 بعيد • ${Math.round(s._distKm)} كم</span>`;
+  }
+
   const callBtn=restCallNumber?`<a href="tel:${formatCallPhone(restCallNumber)}" class="rscCallBtn" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(restCallNumber)}','${escapeHtml(s.id)}','store')">📞 اتصال هاتفي للطلب</a>`:"";
 
   return `
@@ -13427,6 +14149,8 @@ function renderRestaurantStructureCard(s, backTo='home'){
           <span>📁 ${escapeHtml(s.category||"المطاعم والمأكولات")}</span>
 
           ${s.city ? `<span>📍 ${escapeHtml(s.city)}</span>` : ''}
+
+          ${proxPill}
 
           ${hoursText ? `<span>🕐 ${hoursText}</span>` : ''}
 
@@ -13460,11 +14184,34 @@ function renderStoresList(){
 
   const mode=window._storesFilterMode||'stores';
 
+  const proxBar=document.getElementById("storesProximityBar");
+  if(proxBar){
+    if(mode==='restaurants'){
+      proxBar.classList.remove("hidden");
+      const eff=(typeof window.getUserEffectiveLocation==="function")?window.getUserEffectiveLocation():{city:"",hasRealGps:false};
+      const cityGroups=typeof LIBYA_CITIES!=="undefined"?Object.entries(LIBYA_CITIES).map(([r,c])=>`<optgroup label="${r}">${c.map(x=>`<option value="${x}"${eff.city===x?' selected':''}>${x}</option>`).join("")}</optgroup>`).join(""):"";
+      proxBar.innerHTML=`<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px 12px;border-radius:12px;background:${eff.city?'#ecfdf5':'#fffbeb'};border:1px solid ${eff.city?'#a7f3d0':'#fde68a'};margin-bottom:10px;font-size:12px">
+        <div style="font-weight:800;color:${eff.city?'#065f46':'#92400e'}">${eff.city?`📍 المطاعم القريبة من (${escapeHtml(eff.city)}) تظهر أولاً`:'📍 حدد مدينتك أو فعّل GPS لعرض المطاعم الأقرب لك أولاً'}</div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+          <select onchange="if(this.value){if(typeof window.setUserSelectedCity==='function')window.setUserSelectedCity(this.value);}else{currentCity='الكل';try{localStorage.removeItem('tasawuq_user_city');}catch(e){}}renderStoresList();" style="padding:5px 8px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text);font-family:inherit;font-size:12px;font-weight:700"><option value="">📍 كل المدن (حسب GPS)</option>${cityGroups}</select>
+          <button type="button" onclick="window.requestAppGpsLocationPromise(true).then(()=>renderStoresList())" style="border:none;background:#0ea5e9;color:#fff;padding:6px 10px;border-radius:8px;font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit">🎯 GPS</button>
+        </div>
+      </div>`;
+    } else {
+      proxBar.classList.add("hidden");
+      proxBar.innerHTML="";
+    }
+  }
+
   let approved=allStores.filter(s=>s.status==="approved");
 
   if(mode==='restaurants'){
 
     approved=approved.filter(s=>isRestaurantStore(s));
+
+    if(typeof window.sortRestaurantsByProximity==="function"){
+      approved=window.sortRestaurantsByProximity(approved);
+    }
 
   } else if(mode==='stores'){
 
@@ -13964,6 +14711,22 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
             <div><small>التوصيل</small><b>${deliveryFormatted}</b></div>
 
           </div>
+
+          ${(()=>{
+            const eff=(typeof window.getUserEffectiveLocation==="function")?window.getUserEffectiveLocation():{city:"",lat:null,lng:null};
+            const sCity=String(store.city||"").trim();
+            if(!sCity) return '';
+            const same=eff.city && window.normalizeArabicCity(eff.city)===window.normalizeArabicCity(sCity);
+            const sCoords=getItemCoords(store);
+            const km=(eff.lat!=null && eff.lng!=null && sCoords)?calcHaversineKm(eff.lat,eff.lng,sCoords.lat,sCoords.lng):null;
+            if(same || (km!=null && km <= (window.MAX_RESTAURANT_ORDER_KM||60))){
+              return `<div id="storeProximityStatusBanner" style="margin-top:8px;padding:8px 12px;border-radius:10px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;font-size:12px;font-weight:800">✅ هذا المطعم في (${escapeHtml(sCity)}) ويقع ضمن نطاق طلبك${km!=null?' (~'+(km<1?'أقل من 1':Math.round(km))+' كم)':''}</div>`;
+            }
+            if(eff.city || km!=null){
+              return `<div id="storeProximityStatusBanner" style="margin-top:8px;padding:8px 12px;border-radius:10px;background:#fef2f2;border:1px solid #fecaca;color:#b91c1c;font-size:12px;font-weight:800">🚫 المطعم في (${escapeHtml(sCity)}) وأنت في (${escapeHtml(eff.city||"موقع بعيد")})${km!=null?' (~'+Math.round(km)+' كم)':''} — الطلب مسموح من مطاعم مدينتك فقط لمنع الطلبيات الوهمية</div>`;
+            }
+            return `<div id="storeProximityStatusBanner" style="margin-top:8px;padding:8px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;color:#475569;font-size:12px;font-weight:700">📍 موقع المطعم: <b>${escapeHtml(sCity)}</b> — يتم التحقق من مدينتك عند إرسال الطلب لمنع الطلبيات الوهمية</div>`;
+          })()}
 
           <!-- الصف الأول: أزرار التواصل المباشر والطلب والحساب المصرفي والمشاركة -->
           <div class="storeActionRowPrimary" style="margin-top:10px">
@@ -16876,6 +17639,12 @@ function populateCitySelects(){
 
   const esc=document.getElementById("editStoreCity");if(esc)esc.innerHTML=`<option value="">اختر المدينة</option>${g}`;
 
+  const rcc=document.getElementById("restCustCity");if(rcc)rcc.innerHTML=`<option value="">اختر مدينتك للتأكد من القرب</option>${g}`;
+
+  const mpc=document.getElementById("myProfileCity");if(mpc)mpc.innerHTML=`<option value="">اختر مدينتك / منطقتك</option>${g}`;
+
+  const ars=document.getElementById("accountRegionSelect");if(ars)ars.innerHTML=`<option value="">اختر منطقتك (أنت وين قاعد)</option>${g}`;
+
 }
 
 populateCitySelects();
@@ -16976,7 +17745,7 @@ setTimeout(updateClearBtn,500);
 
 setTimeout(updateCompareUI,300);
 
-window.filterCity=()=>{currentCity=document.getElementById("cityFilter").value;renderPosts();};
+window.filterCity=()=>{const v=document.getElementById("cityFilter").value;if(typeof window.setUserSelectedCity==="function")window.setUserSelectedCity(v);else currentCity=v;renderPosts();};
 
 window.filterCategory=(cat)=>{
 
@@ -19377,9 +20146,31 @@ function startProfileListener(user){
       const sbClient = window.supabase || supabase;
       if(sbClient && user && user.uid){
         const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(user.uid) : [user.uid];
-        sbClient.from("feedback").select("id,message").in("id", candUids.flatMap(u => ["avatar_" + u, "cover_" + u])).then(res => {
+        sbClient.from("feedback").select("id,message").in("id", candUids.flatMap(u => ["avatar_" + u, "cover_" + u, "city_" + u])).then(res => {
           if(res && res.data && res.data.length){
             res.data.forEach(item => {
+              if(item.id.startsWith("city_") && item.message){
+                try {
+                  const parsed = JSON.parse(item.message);
+                  if(parsed && parsed.city){
+                    myProfile.city = parsed.city;
+                    if(parsed.area) myProfile.area = parsed.area;
+                    try {
+                      localStorage.setItem("tasawuq_profile_city_" + user.uid, parsed.city);
+                      if(parsed.area) localStorage.setItem("tasawuq_profile_area_" + user.uid, parsed.area);
+                      if(!localStorage.getItem("tasawuq_user_city")) localStorage.setItem("tasawuq_user_city", parsed.city);
+                    } catch(e){}
+                    const accSel = document.getElementById("accountRegionSelect");
+                    if(accSel && Array.from(accSel.options).some(o => o.value === parsed.city)) accSel.value = parsed.city;
+                    const profSel = document.getElementById("myProfileCity");
+                    if(profSel && !isEditingProfile && Array.from(profSel.options).some(o => o.value === parsed.city)) profSel.value = parsed.city;
+                    const profArea = document.getElementById("myProfileArea");
+                    if(profArea && !isEditingProfile && parsed.area) profArea.value = parsed.area;
+                    if(typeof updateGpsUI === "function") updateGpsUI();
+                  }
+                } catch(e){}
+                return;
+              }
               if(!isAbdo && isAbdoMedia(item.message)) return;
               if(item.id.startsWith("avatar") && item.message){
                 myProfile.avatar = item.message;
@@ -19684,73 +20475,35 @@ window.detectCity=async()=>{
 
   const btn=event?.target;
 
-  if(!btn)return;
+  const oldText=btn ? btn.textContent : "";
 
-  const oldText=btn.textContent;
+  if(btn){ btn.disabled=true; btn.textContent="⏳ جاري تحديد موقعك..."; }
 
-  if(!navigator.geolocation){showToast("❌ المتصفح لا يدعم تحديد الموقع","error");return;}
+  try{
 
-  btn.disabled=true;btn.textContent="⏳ جاري تحديد موقعك...";
+    const res = await window.requestAppGpsLocationPromise(true);
 
-  navigator.geolocation.getCurrentPosition(async(pos)=>{
+    if(res && res.ok && res.city){
 
-    try{
+      const cEl = document.getElementById("city");
 
-      const {latitude,longitude}=pos.coords;
+      if(cEl && Array.from(cEl.options).some(o=>o.value===res.city)){
 
-      const res=await fetch(`https://nominatim.openstreetmap.org/reverse?format=json&lat=${latitude}&lon=${longitude}&accept-language=ar`);
-
-      const data=await res.json();
-
-      const cityName=data.address?.city||data.address?.town||data.address?.village||data.address?.state||"";
-
-      const allCities=Object.values(LIBYA_CITIES).flat();
-
-      let match=allCities.find(c=>cityName.includes(c)||c.includes(cityName));
-
-      if(!match){
-
-        let minDist=Infinity;
-
-        allCities.forEach(c=>{
-
-          if(typeof c==="string"){
-
-            const dist=Math.abs(c.length-cityName.length);
-
-            if(dist<minDist && cityName.length>2){minDist=dist;match=c;}
-
-          }
-
-        });
+        cEl.value = res.city;
 
       }
 
-      if(match){
+    } else if(res && !res.ok && res.code !== 1){
 
-        document.getElementById("city").value=match;
+      showToast("⚠️ تعذر التقاط GPS — اختر مدينتك يدوياً","warn");
 
-        showToast(`✅ تم تحديد: ${match}`,"success");
+    }
 
-      }else{
+  } finally {
 
-        showToast("⚠️ لم نتعرف على مدينتك — اخترها يدوياً","warn");
+    if(btn){ btn.disabled=false; btn.textContent=oldText; }
 
-      }
-
-    }catch(e){showToast("⚠️ فشل تحديد الموقع","error");}
-
-    finally{btn.disabled=false;btn.textContent=oldText;}
-
-  },(err)=>{
-
-    btn.disabled=false;btn.textContent=oldText;
-
-    if(err.code===1)showToast("❌ رفضت إذن الموقع","error");
-
-    else showToast("⚠️ تعذر تحديد الموقع","warn");
-
-  },{timeout:10000});
+  }
 
 };
 
@@ -24759,6 +25512,97 @@ function _attachBubbleEvents(bubble){
 
 }
 
+export function toggleChatMoreMenu(event){
+  if(event) event.stopPropagation();
+  if(typeof closeChatPlusMenu === 'function') closeChatPlusMenu();
+  const dd = document.getElementById("chatMoreDropdown");
+  if(!dd) return;
+  const isHidden = dd.classList.contains("hidden");
+  if(isHidden){
+    _updateSelectionBarUI();
+    dd.classList.remove("hidden");
+  } else {
+    dd.classList.add("hidden");
+  }
+}
+window.toggleChatMoreMenu = toggleChatMoreMenu;
+
+export function closeChatMoreMenu(){
+  const dd = document.getElementById("chatMoreDropdown");
+  if(dd) dd.classList.add("hidden");
+}
+window.closeChatMoreMenu = closeChatMoreMenu;
+
+if(!window._chatPopupsDocListener){
+  window._chatPopupsDocListener = true;
+  document.addEventListener("click", (e) => {
+    const moreMenu = document.getElementById("chatMoreDropdown");
+    const moreBtn = document.getElementById("chatHeaderMoreBtn");
+    if(moreMenu && !moreMenu.classList.contains("hidden") && !moreMenu.contains(e.target) && (!moreBtn || !moreBtn.contains(e.target))){
+      moreMenu.classList.add("hidden");
+    }
+    const plusMenu = document.getElementById("chatPlusMenu");
+    const plusBtn = document.getElementById("btnChatPlusMenu");
+    if(plusMenu && !plusMenu.classList.contains("hidden") && !plusMenu.contains(e.target) && (!plusBtn || !plusBtn.contains(e.target))){
+      closeChatPlusMenu();
+    }
+  });
+}
+
+export async function copySelectedChatMessages(){
+  const ids = Array.from(window._selectedChatMsgIds || []);
+  if(ids.length === 0){
+    showToast("اختر رسالة لنسخها أولاً", "info", 1600);
+    return;
+  }
+  const box = document.getElementById("chatMessagesBox");
+  const lines = [];
+  ids.forEach(id => {
+    const bubble = box ? box.querySelector(`[data-msg-id="${id}"]`) : null;
+    if(!bubble) return;
+    let raw = bubble.getAttribute("data-msg-text") || "";
+    if(raw.startsWith("[صورة] ")) raw = raw.replace("[صورة] ", "").trim();
+    else if(raw.startsWith("[ملف:")){
+      const parts = raw.split("] ");
+      const header = parts[0].replace("[ملف:", "").split("|")[0];
+      const url = parts.slice(1).join("] ").trim();
+      raw = header + (url && !url.startsWith("data:") ? " " + url : "");
+    } else if(raw.startsWith("[فيديو] ")) raw = raw.replace("[فيديو] ", "").trim();
+    else if(raw.startsWith("[صوت:")){
+      const parts = raw.split("] ");
+      raw = parts.slice(1).join("] ").trim();
+    }
+    if(!raw){
+      raw = bubble.innerText.replace(/✓✓|\d{1,2}:\d{2}\s*(ص|م)/g, '').trim();
+    }
+    if(raw) lines.push(raw);
+  });
+  const finalText = lines.join("\n").trim();
+  if(!finalText){
+    showToast("لا يوجد نص للنسخ", "warn", 1500);
+    return;
+  }
+  try{
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      await navigator.clipboard.writeText(finalText);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = finalText;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      document.body.removeChild(ta);
+    }
+    showToast(ids.length === 1 ? "📋 تم نسخ الرسالة!" : `📋 تم نسخ ${ids.length} رسائل!`, "success", 1800);
+    cancelChatSelection();
+  }catch(e){
+    showToast("تعذر النسخ التلقائي", "error", 1800);
+  }
+}
+window.copySelectedChatMessages = copySelectedChatMessages;
+
 export function toggleChatSelectionMode(){
 
   if(window._chatSelectMode){
@@ -24788,10 +25632,6 @@ export function enterChatSelectMode(initialBubble){
   const bar = document.getElementById("chatSelectionBar");
 
   if(bar) bar.style.display = "flex";
-
-  const delBtn = document.getElementById("chatHeaderDeleteBtn");
-
-  if(delBtn) delBtn.classList.add("active");
 
   if(initialBubble){
 
@@ -24833,9 +25673,7 @@ export function cancelChatSelection(){
 
   if(bar) bar.style.display = "none";
 
-  const delBtn = document.getElementById("chatHeaderDeleteBtn");
-
-  if(delBtn) delBtn.classList.remove("active");
+  _updateSelectionBarUI();
 
 }
 
@@ -24921,53 +25759,39 @@ function _updateSelectionBarUI(){
 
   const btnDelete = document.getElementById("btnConfirmDeleteMsgs");
 
+  const btnCopy = document.getElementById("btnCopySelectedMsgs");
+
+  const moreCopy = document.getElementById("chatMoreCopyItem");
+
+  const moreDel = document.getElementById("chatMoreDeleteItem");
+
   if(countEl){
 
-    if(count === 0){
+    countEl.textContent = count === 0 ? "اختر رسالة" : `${count} محدد`;
 
-      countEl.textContent = "اضغط على أي رسالة لتحديدها";
+  }
 
-    } else if(count === 1){
+  if(btnCopy){
 
-      countEl.textContent = "تم تحديد رسالة واحدة";
+    btnCopy.style.opacity = count > 0 ? "1" : "0.45";
 
-    } else if(count === 2){
-
-      countEl.textContent = "تم تحديد رسالتين";
-
-    } else if(count <= 10){
-
-      countEl.textContent = `تم تحديد ${count} رسائل`;
-
-    } else {
-
-      countEl.textContent = `تم تحديد ${count} رسالة`;
-
-    }
+    btnCopy.style.pointerEvents = count > 0 ? "auto" : "none";
 
   }
 
   if(btnDelete){
 
-    if(count > 0){
+    btnDelete.style.opacity = count > 0 ? "1" : "0.45";
 
-      btnDelete.style.opacity = "1";
+    btnDelete.style.pointerEvents = count > 0 ? "auto" : "none";
 
-      btnDelete.style.pointerEvents = "auto";
-
-      btnDelete.innerHTML = `<span>🗑️</span><span>حذف من الطرفين (${count})</span>`;
-
-    } else {
-
-      btnDelete.style.opacity = "0.5";
-
-      btnDelete.style.pointerEvents = "none";
-
-      btnDelete.innerHTML = `<span>🗑️</span><span>حذف من الطرفين</span>`;
-
-    }
+    btnDelete.innerHTML = count > 0 ? `<span>🗑️</span><span>حذف (${count})</span>` : `<span>🗑️</span><span>حذف</span>`;
 
   }
+
+  if(moreCopy) moreCopy.classList.toggle("hidden", count === 0);
+
+  if(moreDel) moreDel.classList.toggle("hidden", count === 0);
 
 }
 
@@ -25525,20 +26349,45 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
   if(m.text && m.text.startsWith("[CALL_SIGNAL:")){ bodyHtml = '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-weight:900;color:var(--text)"><span style="font-size:20px">📞</span><span>مكالمة صوتية مباشرة</span></div>'; } else if(m.text && m.text.startsWith("[صورة] ")){
 
-    const imgUrl = m.text.replace("[صورة] ", "").trim();
+    const rawAfter = m.text.slice(7);
+    const nlIdx = rawAfter.indexOf("\n");
+    const imgUrl = (nlIdx >= 0 ? rawAfter.slice(0, nlIdx) : rawAfter).trim();
+    const imgCaption = nlIdx >= 0 ? rawAfter.slice(nlIdx + 1).trim() : "";
 
     const isSafeImg = /^(https?:\/\/|\/|data:image\/)/i.test(imgUrl);
 
     if(isSafeImg){
 
       const safeUrl = escapeHtml(imgUrl);
+      const safeCap = imgCaption ? escapeHtml(imgCaption) : "";
 
-      bodyHtml = `<a href="${safeUrl}" target="_blank" rel="noopener noreferrer" onclick="if(window._chatSelectMode){event.preventDefault();}"><img src="${safeUrl}" style="max-width:220px;max-height:220px;border-radius:10px;display:block;margin-bottom:4px;pointer-events:none"></a>`;
+      bodyHtml = `<div class="chatPhotoCard" onclick="if(window._chatSelectMode){return;}event.stopPropagation();if(typeof openChatMediaLightbox==='function')openChatMediaLightbox(this.getAttribute('data-url'),this.getAttribute('data-cap'));" data-url="${safeUrl}" data-cap="${safeCap}"><img src="${safeUrl}" loading="lazy"></div>${safeCap ? `<div class="chatPhotoCaption">${safeCap}</div>` : ''}`;
 
     } else {
 
       bodyHtml = escapeHtml(m.text || '');
 
+    }
+
+  } else if(m.text && m.text.startsWith("[ملف:")){
+
+    const endBracket = m.text.indexOf("] ");
+    if(endBracket > 5){
+      const meta = m.text.slice(5, endBracket).split("|");
+      const fileName = meta[0] || "ملف مرفق";
+      const fileSize = meta[1] || "";
+      const fileUrl = m.text.slice(endBracket + 2).trim();
+      const isSafeFile = /^(https?:\/\/|\/|data:)/i.test(fileUrl);
+      if(isSafeFile){
+        bodyHtml = `<a class="chatFileCard" href="${escapeHtml(fileUrl)}" download="${escapeHtml(fileName)}" target="_blank" rel="noopener noreferrer" onclick="if(window._chatSelectMode){event.preventDefault();}"><span style="font-size:24px;flex-shrink:0">📄</span><div style="flex:1;min-width:0"><div style="font-weight:800;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(fileName)}</div>${fileSize ? `<div style="font-size:10.5px;opacity:0.78">${escapeHtml(fileSize)}</div>` : ''}</div><span style="font-size:13px;font-weight:900;flex-shrink:0">⬇️</span></a>`;
+      }
+    }
+
+  } else if(m.text && m.text.startsWith("[فيديو] ")){
+
+    const vidUrl = m.text.replace("[فيديو] ", "").trim();
+    if(/^(https?:\/\/|\/|data:video\/)/i.test(vidUrl)){
+      bodyHtml = `<video controls preload="metadata" playsinline style="max-width:230px;max-height:240px;border-radius:12px;display:block;background:#000"><source src="${escapeHtml(vidUrl)}"></video>`;
     }
 
   } else if(m.text && m.text.startsWith("[صوت:")){
@@ -26651,6 +27500,9 @@ export function closeUserChat(skipHistory){
 export function closeUserChatDirect(){
 
   cancelChatSelection();
+  if(typeof closeChatMoreMenu === 'function') closeChatMoreMenu();
+  if(typeof closeChatPlusMenu === 'function') closeChatPlusMenu();
+  if(typeof closeChatPhotoPreviewModal === 'function') closeChatPhotoPreviewModal();
 
   const chatOverlay = document.getElementById("userChatOverlay");
 
@@ -27740,10 +28592,35 @@ window.openEditProfileScreen = () => {
   }
 
   const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
-  if((!coverUrl || !avatarUrl) && sb){
-    sb.from("feedback").select("id,message").in("id", ["avatar_" + me.uid, "cover_" + me.uid]).then(res => {
+  const savedProfileCity = (myProfile && myProfile.city) || localStorage.getItem("tasawuq_profile_city_" + me.uid) || (window.userGpsCoords && !window.userGpsCoords.isDefault ? window.userGpsCoords.city : "") || localStorage.getItem("tasawuq_user_city") || "";
+  const savedProfileArea = (myProfile && myProfile.area) || localStorage.getItem("tasawuq_profile_area_" + me.uid) || (window.userGpsCoords && !window.userGpsCoords.isDefault ? window.userGpsCoords.area : "") || "";
+  const profCityEl = document.getElementById("myProfileCity");
+  if(profCityEl && savedProfileCity && Array.from(profCityEl.options).some(o => o.value === savedProfileCity)) profCityEl.value = savedProfileCity;
+  const profAreaEl = document.getElementById("myProfileArea");
+  if(profAreaEl && savedProfileArea) profAreaEl.value = savedProfileArea;
+
+  if(sb){
+    const candUidsCity = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+    sb.from("feedback").select("id,message").in("id", candUidsCity.flatMap(u => ["avatar_" + u, "cover_" + u, "city_" + u])).then(res => {
       if(res && res.data && res.data.length){
         res.data.forEach(item => {
+          if(item.id.startsWith("city_") && item.message){
+            try{
+              const p = JSON.parse(item.message);
+              if(p && p.city){
+                if(!myProfile) myProfile = {};
+                myProfile.city = p.city;
+                if(p.area) myProfile.area = p.area;
+                try{
+                  localStorage.setItem("tasawuq_profile_city_" + me.uid, p.city);
+                  if(p.area) localStorage.setItem("tasawuq_profile_area_" + me.uid, p.area);
+                }catch(e){}
+                if(profCityEl && Array.from(profCityEl.options).some(o => o.value === p.city)) profCityEl.value = p.city;
+                if(profAreaEl && p.area) profAreaEl.value = p.area;
+              }
+            }catch(e){}
+            return;
+          }
           if(item.id.startsWith("avatar") && item.message && !avatarUrl){
             if(!isAbdoMe && (item.message.includes("JwP60ttQ") || item.message.includes("tP2Br3hW"))) return;
             if(!myProfile) myProfile = {};
@@ -27765,7 +28642,99 @@ window.openEditProfileScreen = () => {
 
   const isPhoneHidden = (myProfile && (myProfile.hidePhone === true || myProfile.hide_phone === true)) || localStorage.getItem("tasawuq_hide_phone_" + me.uid) === "1";
   if(typeof window.updatePhoneVisibilityUI === "function") window.updatePhoneVisibilityUI(isPhoneHidden);
+  if(typeof updateGpsUI === "function") updateGpsUI();
 
+};
+
+window.saveMyRegion = async function(cityArg, areaArg, opts = {}) {
+  const me = (typeof auth !== 'undefined' && auth && auth.currentUser) || null;
+  const citySel = document.getElementById("myProfileCity");
+  const areaInp = document.getElementById("myProfileArea");
+  const city = String((cityArg !== undefined ? cityArg : citySel?.value) || "").trim();
+  const area = String((areaArg !== undefined ? areaArg : areaInp?.value) || "").trim();
+
+  if(!city){
+    if(!opts.silent) showToast("⚠️ اختر منطقتك / مدينتك أولاً", "warn");
+    return false;
+  }
+
+  const coords = opts.coords || (window.userGpsCoords && !window.userGpsCoords.isDefault ? window.userGpsCoords : null);
+  try{
+    localStorage.setItem("tasawuq_user_city", city);
+    if(me){
+      localStorage.setItem("tasawuq_profile_city_" + me.uid, city);
+      if(area) localStorage.setItem("tasawuq_profile_area_" + me.uid, area);
+      else localStorage.removeItem("tasawuq_profile_area_" + me.uid);
+    }
+  }catch(e){}
+
+  if(typeof myProfile !== "undefined" && myProfile){
+    myProfile.city = city;
+    myProfile.area = area;
+  }
+
+  const accSel = document.getElementById("accountRegionSelect");
+  if(accSel && Array.from(accSel.options).some(o => o.value === city)) accSel.value = city;
+  if(citySel && Array.from(citySel.options).some(o => o.value === city)) citySel.value = city;
+
+  if(me){
+    const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+    const canonUid = (myProfile && (myProfile.originalUid || myProfile.original_uid)) || (window._linkedProfileState && window._linkedProfileState.masterUid) || me.uid;
+    const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+    if(sb){
+      const payloadStr = JSON.stringify({
+        city,
+        area,
+        lat: coords?.lat ?? null,
+        lng: coords?.lng ?? null,
+        updatedAt: Date.now()
+      });
+      await Promise.all(candUids.map(cId =>
+        sb.from("feedback").upsert({
+          id: "city_" + cId,
+          type: "profile_city",
+          uid: cId,
+          user_name: (myProfile && myProfile.name) || me.displayName || "عضو",
+          user_phone: (myProfile && myProfile.phone) || "",
+          message: payloadStr,
+          created_at: Date.now()
+        }, { onConflict: "id" }).catch(() => {})
+      ));
+    }
+    if(typeof db !== 'undefined' && db && typeof setDoc === 'function' && typeof doc === 'function'){
+      setDoc(doc(db, "profiles", canonUid), { city, area }, { merge: true }).catch(() => {});
+    }
+  }
+
+  if(typeof updateGpsUI === "function") updateGpsUI();
+  if(!opts.silent) showToast(`✅ تم حفظ منطقتك: ${city}${area ? " (" + area + ")" : ""}`, "success");
+  return true;
+};
+
+window.onAccountRegionChanged = async function(val) {
+  const clean = String(val || "").trim();
+  if(!clean){
+    try{ localStorage.removeItem("tasawuq_user_city"); }catch(e){}
+    if(typeof updateGpsUI === "function") updateGpsUI();
+    return;
+  }
+  await window.saveMyRegion(clean, (myProfile && myProfile.area) || "");
+};
+
+window.detectProfileRegionGps = async function(btn) {
+  const old = btn ? btn.textContent : "";
+  if(btn){ btn.disabled = true; btn.textContent = "⏳ جاري تحديد موقعك..."; }
+  try{
+    const res = await window.requestAppGpsLocationPromise(true);
+    if(res && res.ok){
+      const cityEl = document.getElementById("myProfileCity");
+      const areaEl = document.getElementById("myProfileArea");
+      if(cityEl && res.city && Array.from(cityEl.options).some(o => o.value === res.city)) cityEl.value = res.city;
+      if(areaEl && res.area) areaEl.value = res.area;
+    }
+  } finally {
+    if(btn){ btn.disabled = false; btn.textContent = old; }
+  }
 };
 
 window.backFromEditProfile = () => {
@@ -27960,6 +28929,9 @@ window.saveAllProfileData = async () => {
   const emailInput = document.getElementById("myEmailInput");
   const rawEmail = (emailInput?.value || "").trim().toLowerCase();
 
+  const profCityVal = (document.getElementById("myProfileCity")?.value || "").trim();
+  const profAreaVal = (document.getElementById("myProfileArea")?.value || "").trim();
+
   let changes = [];
 
   let errors = [];
@@ -28072,6 +29044,17 @@ window.saveAllProfileData = async () => {
       if (ok) changes.push("البريد الإلكتروني (" + rawEmail + ")");
     } catch(e) {
       errors.push("البريد الإلكتروني: " + e.message);
+    }
+  }
+
+  const oldProfCity = (myProfile && myProfile.city) || "";
+  const oldProfArea = (myProfile && myProfile.area) || "";
+  if (profCityVal && (profCityVal !== oldProfCity || profAreaVal !== oldProfArea)) {
+    try {
+      const okReg = await window.saveMyRegion(profCityVal, profAreaVal, { silent: true });
+      if (okReg) changes.push("منطقتك (" + profCityVal + ")");
+    } catch(e) {
+      errors.push("المنطقة: " + e.message);
     }
   }
 
@@ -28224,6 +29207,17 @@ window.sendQuickReply = sendQuickReply;
 
 export function chatActionCall(){
   if(!window._activeChat) return;
+  if(typeof _currentVoiceCall !== 'undefined' && _currentVoiceCall){
+    const activeCid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(_currentVoiceCall.targetUid) : _currentVoiceCall.targetUid;
+    const chatCid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(window._activeChat.targetUid) : window._activeChat.targetUid;
+    if(activeCid === chatCid){
+      if(typeof restoreVoiceCallModal === 'function') restoreVoiceCallModal();
+      return;
+    }
+    showToast(`📞 لديك مكالمة جارية مع (${_currentVoiceCall.targetName || 'مستخدم آخر'}) — أنهِها أولاً لبدء مكالمة جديدة`, "warn", 3200);
+    if(typeof restoreVoiceCallModal === 'function') restoreVoiceCallModal();
+    return;
+  }
   startVoiceCall({
     targetUid: window._activeChat.targetUid,
     targetName: window._activeChat.targetName,
@@ -28311,168 +29305,320 @@ export async function chatActionReport(){
 
 window.chatActionReport = chatActionReport;
 
-// 5. إرسال صورة داخل الشات
+// 5. قائمة الموجب (+) وإرسال الصور والملفات والفيديو في الشات بشكل مطور ومضمون
 
-export async function handleChatPhotoSelected(event){
+window._queuedChatPhotos = [];
+window._activeQueuedPhotoIdx = 0;
 
-  const file = event.target?.files?.[0];
+export function toggleChatPlusMenu(event){
+  if(event) event.stopPropagation();
+  if(typeof closeChatMoreMenu === 'function') closeChatMoreMenu();
+  const menu = document.getElementById("chatPlusMenu");
+  const btn = document.getElementById("btnChatPlusMenu");
+  if(!menu) return;
+  const openNow = menu.classList.contains("hidden");
+  menu.classList.toggle("hidden", !openNow);
+  if(btn) btn.classList.toggle("open", openNow);
+}
+window.toggleChatPlusMenu = toggleChatPlusMenu;
 
-  if(!file) return;
+export function closeChatPlusMenu(){
+  const menu = document.getElementById("chatPlusMenu");
+  const btn = document.getElementById("btnChatPlusMenu");
+  if(menu) menu.classList.add("hidden");
+  if(btn) btn.classList.remove("open");
+}
+window.closeChatPlusMenu = closeChatPlusMenu;
 
-  event.target.value = "";
+export function triggerChatPhotoPicker(){
+  closeChatPlusMenu();
+  const inp = document.getElementById("chatPhotoInput");
+  if(inp){ inp.value = ""; inp.click(); }
+}
+window.triggerChatPhotoPicker = triggerChatPhotoPicker;
 
-  // 🛡️ فحص حجم الصورة لمنع الملفات الضخمة (بحد أقصى 15 ميجابايت)
+export function triggerChatFilePicker(){
+  closeChatPlusMenu();
+  const inp = document.getElementById("chatFileInput");
+  if(inp){ inp.value = ""; inp.click(); }
+}
+window.triggerChatFilePicker = triggerChatFilePicker;
 
-  if(file.size > 15 * 1024 * 1024){
+export function triggerChatVideoPicker(){
+  closeChatPlusMenu();
+  const inp = document.getElementById("chatVideoInput");
+  if(inp){ inp.value = ""; inp.click(); }
+}
+window.triggerChatVideoPicker = triggerChatVideoPicker;
 
-    showToast("⚠️ حجم الصورة كبير جداً، الحد الأقصى 15 ميجابايت", "warn");
-
-    return;
-
+export function openChatMediaLightbox(url, caption = ""){
+  const modal = document.getElementById("chatMediaLightbox");
+  const img = document.getElementById("chatLightboxImg");
+  const cap = document.getElementById("chatLightboxCaption");
+  const dl = document.getElementById("chatLightboxDownload");
+  if(!modal || !img || !url) return;
+  img.src = url;
+  if(cap){
+    cap.textContent = caption || "";
+    cap.style.display = caption ? "block" : "none";
   }
+  if(dl) dl.href = url;
+  modal.classList.remove("hidden");
+}
+window.openChatMediaLightbox = openChatMediaLightbox;
 
+export function closeChatMediaLightbox(){
+  const modal = document.getElementById("chatMediaLightbox");
+  const img = document.getElementById("chatLightboxImg");
+  if(modal) modal.classList.add("hidden");
+  if(img) img.src = "";
+}
+window.closeChatMediaLightbox = closeChatMediaLightbox;
+
+async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml, msgTextAttr }){
   if(!window._activeChat || !auth.currentUser){
-
-    showToast("يرجى تسجيل الدخول أولاً لإرسال الصور", "warn");
-
-    return;
-
+    showToast("يرجى تسجيل الدخول أولاً", "warn");
+    return false;
   }
-
   const me = auth.currentUser;
   const canonicalMyUid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(me.uid) : me.uid;
   const activeChat = window._activeChat;
   const canonicalTargetUid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(activeChat.targetUid) : activeChat.targetUid;
-
   const senderName = (myProfile && myProfile.name) || me.displayName || localStorage.getItem("tasawuq_my_name") || "أنا";
-
   const box = document.getElementById("chatMessagesBox");
-
   let tempDiv = null;
-
-  if(box){
-
+  if(box && tempHtml){
     const emptyNotice = box.querySelector(".reportsEmpty, div[style*='text-align:center']");
-
     if(emptyNotice) box.innerHTML = "";
-
     tempDiv = document.createElement("div");
-
     tempDiv.className = "chatBubble outgoing";
-
     tempDiv.setAttribute("data-temp", "1");
-    tempDiv.setAttribute("data-msg-text", "[صورة]");
-    tempDiv.setAttribute("data-created-at", Date.now());
+    tempDiv.setAttribute("data-msg-text", msgTextAttr || lastMessage || "");
+    tempDiv.setAttribute("data-created-at", String(Date.now()));
     tempDiv.setAttribute("data-sender-uid", canonicalMyUid);
-
-    tempDiv.innerHTML = `📷 جاري رفع الصورة... <div class="chatTime">الآن ⏳</div>`;
-
+    tempDiv.innerHTML = tempHtml;
     box.appendChild(tempDiv);
-
     box.scrollTop = box.scrollHeight;
-
   }
-
-  try {
-
-    showToast("⏳ جاري رفع الصورة...", "info");
-
-    const compressed = (typeof compressImage === 'function') ? await compressImage(file, 800, 0.8) : file;
-
-    const photoUrl = (typeof uploadToImgBB === 'function') ? await uploadToImgBB(compressed) : null;
-
-    if(!photoUrl) throw new Error("فشل رفع الصورة");
-
+  try{
     const now = Date.now();
-
     const sb = window.supabase || supabase;
-
     const { data: insertedMsg, error: msgErr } = await sb.from("chat_messages").insert({
-
       conv_id: activeChat.convId,
-
       sender_uid: canonicalMyUid,
-
       sender_name: senderName,
-
       receiver_uid: canonicalTargetUid,
-
-      text: "[صورة] " + photoUrl,
-
+      text,
       post_id: activeChat.postId,
-
       store_id: activeChat.storeId,
-
       created_at: now
-
     }).select().single();
-
     if(msgErr) throw msgErr;
-
     if(tempDiv){
-
       tempDiv.removeAttribute("data-temp");
-
       if(insertedMsg && insertedMsg.id){
-
         tempDiv.setAttribute("data-msg-key", 'id_' + insertedMsg.id);
-
         tempDiv.setAttribute("data-msg-id", insertedMsg.id);
-
         _attachBubbleEvents(tempDiv);
-
       }
-
-      tempDiv.innerHTML = `<a href="${escapeHtml(photoUrl)}" target="_blank" onclick="if(window._chatSelectMode){event.preventDefault();}"><img src="${escapeHtml(photoUrl)}" style="max-width:200px;max-height:200px;border-radius:10px;display:block;margin-bottom:4px;pointer-events:none"></a><div class="chatTime"><span class="chatCheck sent" title="تم الإرسال (غير مقروءة بعد)">✓✓</span>${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>`;
-
+      if(renderedHtml){
+        tempDiv.innerHTML = `${renderedHtml}<div class="chatTime"><span class="chatCheck sent" title="تم الإرسال">✓✓</span>${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>`;
+      }
     }
-
     const p1 = [canonicalMyUid, canonicalTargetUid].sort()[0];
-
     const p2 = [canonicalMyUid, canonicalTargetUid].sort()[1];
-
     _onConversationUpdated({
       conv_id: activeChat.convId,
-      p1: p1,
-      p2: p2,
-      participant_uids: [me.uid, activeChat.targetUid],
-      last_message: "📷 صورة",
-      last_sender_uid: me.uid,
+      p1,
+      p2,
+      participant_uids: [canonicalMyUid, canonicalTargetUid],
+      last_message: lastMessage,
+      last_sender_uid: canonicalMyUid,
       last_sender_name: senderName,
       updated_at: now
     });
-
     await sb.from("chat_conversations").upsert({
-
       conv_id: activeChat.convId,
-
-      p1: p1,
-
-      p2: p2,
-
-      participant_uids: [me.uid, activeChat.targetUid],
-
-      last_message: "📷 صورة",
-
-      last_sender_uid: me.uid,
-
+      p1,
+      p2,
+      participant_uids: [canonicalMyUid, canonicalTargetUid],
+      last_message: lastMessage,
+      last_sender_uid: canonicalMyUid,
       last_sender_name: senderName,
-
       updated_at: now
-
     });
-
-  } catch(e) {
-
+    return true;
+  } catch(e){
     if(tempDiv) tempDiv.remove();
-
-    showToast("تعذر إرسال الصورة: " + e.message, "error");
-
+    showToast("تعذر الإرسال: " + (e?.message || "خطأ غير متوقع"), "error");
+    return false;
   }
-
 }
 
+function _renderChatPhotoPreviewModal(){
+  const modal = document.getElementById("chatPhotoPreviewModal");
+  const mainImg = document.getElementById("chatPhotoPreviewMain");
+  const thumbs = document.getElementById("chatPhotoPreviewThumbs");
+  const list = window._queuedChatPhotos || [];
+  if(!modal || list.length === 0) return;
+  const idx = Math.min(window._activeQueuedPhotoIdx || 0, list.length - 1);
+  if(mainImg) mainImg.src = list[idx].previewUrl;
+  if(thumbs){
+    if(list.length > 1){
+      thumbs.style.display = "flex";
+      thumbs.innerHTML = list.map((item, i) => `<img src="${item.previewUrl}" onclick="window._activeQueuedPhotoIdx=${i};document.getElementById('chatPhotoPreviewMain').src='${item.previewUrl}';" style="width:48px;height:48px;border-radius:8px;object-fit:cover;cursor:pointer;border:2px solid ${i===idx?'#0284c7':'transparent'}">`).join("");
+    } else {
+      thumbs.style.display = "none";
+      thumbs.innerHTML = "";
+    }
+  }
+  modal.classList.remove("hidden");
+}
+
+export function closeChatPhotoPreviewModal(){
+  const modal = document.getElementById("chatPhotoPreviewModal");
+  if(modal) modal.classList.add("hidden");
+  (window._queuedChatPhotos || []).forEach(p => { try{ URL.revokeObjectURL(p.previewUrl); }catch(e){} });
+  window._queuedChatPhotos = [];
+  window._activeQueuedPhotoIdx = 0;
+  const cap = document.getElementById("chatPhotoCaptionInput");
+  if(cap) cap.value = "";
+}
+window.closeChatPhotoPreviewModal = closeChatPhotoPreviewModal;
+
+export async function handleChatPhotoSelected(event){
+  const files = Array.from(event?.target?.files || []);
+  if(files.length === 0) return;
+  if(event?.target) event.target.value = "";
+
+  if(!window._activeChat || !auth.currentUser){
+    showToast("يرجى تسجيل الدخول أولاً لإرسال الصور", "warn");
+    return;
+  }
+
+  const valid = [];
+  for(const f of files.slice(0, 5)){
+    if(f.size > 15 * 1024 * 1024){
+      showToast(`⚠️ الصورة "${f.name}" أكبر من 15 ميجابايت`, "warn");
+      continue;
+    }
+    valid.push({ file: f, previewUrl: URL.createObjectURL(f) });
+  }
+  if(valid.length === 0) return;
+
+  window._queuedChatPhotos = valid;
+  window._activeQueuedPhotoIdx = 0;
+  _renderChatPhotoPreviewModal();
+}
+
+export async function sendQueuedChatPhotos(){
+  const queue = (window._queuedChatPhotos || []).slice();
+  if(queue.length === 0) return;
+  const caption = (document.getElementById("chatPhotoCaptionInput")?.value || "").trim();
+  const btn = document.getElementById("btnSendQueuedChatPhotos");
+  if(btn){ btn.disabled = true; btn.textContent = "⏳ جاري الإرسال..."; }
+  try{
+    closeChatPhotoPreviewModal();
+    for(let i = 0; i < queue.length; i++){
+      const file = queue[i].file;
+      let photoUrl = null;
+      if(typeof uploadToImgBB === 'function'){
+        photoUrl = await uploadToImgBB(file, 1080, 0.84);
+      } else if(typeof compressImageToDataUrl === 'function'){
+        photoUrl = await compressImageToDataUrl(file, 900, 0.78);
+      }
+      if(!photoUrl) throw new Error("فشل معالجة الصورة");
+      const capThis = (i === queue.length - 1 && caption) ? caption : "";
+      const safeUrl = escapeHtml(photoUrl);
+      const safeCap = capThis ? escapeHtml(capThis) : "";
+      const fullText = capThis ? `[صورة] ${photoUrl}\n${capThis}` : `[صورة] ${photoUrl}`;
+      const renderedHtml = `<div class="chatPhotoCard" onclick="if(window._chatSelectMode){return;}event.stopPropagation();openChatMediaLightbox(this.getAttribute('data-url'),this.getAttribute('data-cap'))" data-url="${safeUrl}" data-cap="${safeCap}"><img src="${safeUrl}"></div>${safeCap ? `<div class="chatPhotoCaption">${safeCap}</div>` : ''}`;
+      await _sendChatMediaMessage({
+        text: fullText,
+        lastMessage: capThis ? `📷 ${capThis}` : "📷 صورة",
+        tempHtml: `📷 جاري رفع الصورة... <div class="chatTime">الآن ⏳</div>`,
+        renderedHtml,
+        msgTextAttr: fullText
+      });
+    }
+    showToast("✅ تم إرسال الصورة بنجاح", "success", 1600);
+  } catch(e){
+    showToast("تعذر إرسال الصورة: " + (e?.message || "خطأ"), "error");
+  } finally {
+    if(btn){ btn.disabled = false; btn.textContent = "🚀 إرسال الآن"; }
+  }
+}
+window.sendQueuedChatPhotos = sendQueuedChatPhotos;
 window.handleChatPhotoSelected = handleChatPhotoSelected;
+
+export async function handleChatFileSelected(event){
+  const file = event?.target?.files?.[0];
+  if(!file) return;
+  if(event?.target) event.target.value = "";
+  if(!window._activeChat || !auth.currentUser){
+    showToast("يرجى تسجيل الدخول أولاً لإرسال الملفات", "warn");
+    return;
+  }
+  if(file.type && file.type.startsWith("image/")){
+    window._queuedChatPhotos = [{ file, previewUrl: URL.createObjectURL(file) }];
+    window._activeQueuedPhotoIdx = 0;
+    _renderChatPhotoPreviewModal();
+    return;
+  }
+  if(file.size > 4 * 1024 * 1024){
+    showToast("⚠️ الحد الأقصى لحجم الملف المباشر في الدردشة هو 4 ميجابايت", "warn", 3500);
+    return;
+  }
+  const sizeLabel = file.size >= 1048576 ? (file.size / 1048576).toFixed(1) + " MB" : Math.max(1, Math.round(file.size / 1024)) + " KB";
+  const cleanName = String(file.name || "file").replace(/[|\[\]\r\n]/g, " ").trim();
+  const dataUrl = await new Promise((resolve) => {
+    const r = new FileReader();
+    r.onload = () => resolve(r.result || "");
+    r.onerror = () => resolve("");
+    r.readAsDataURL(file);
+  });
+  if(!dataUrl){ showToast("تعذر قراءة الملف", "error"); return; }
+  const msgText = `[ملف:${cleanName}|${sizeLabel}] ${dataUrl}`;
+  const renderedHtml = `<a class="chatFileCard" href="${escapeHtml(dataUrl)}" download="${escapeHtml(cleanName)}" target="_blank" rel="noopener noreferrer" onclick="if(window._chatSelectMode){event.preventDefault();}"><span style="font-size:24px;flex-shrink:0">📄</span><div style="flex:1;min-width:0"><div style="font-weight:800;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(cleanName)}</div><div style="font-size:10.5px;opacity:0.78">${escapeHtml(sizeLabel)}</div></div><span style="font-size:13px;font-weight:900;flex-shrink:0">⬇️</span></a>`;
+  await _sendChatMediaMessage({
+    text: msgText,
+    lastMessage: `📎 ملف: ${cleanName}`,
+    tempHtml: `📎 جاري إرسال الملف (${escapeHtml(cleanName)})... <div class="chatTime">الآن ⏳</div>`,
+    renderedHtml,
+    msgTextAttr: cleanName
+  });
+}
+window.handleChatFileSelected = handleChatFileSelected;
+
+export async function handleChatVideoSelected(event){
+  const file = event?.target?.files?.[0];
+  if(!file) return;
+  if(event?.target) event.target.value = "";
+  if(!window._activeChat || !auth.currentUser){
+    showToast("يرجى تسجيل الدخول أولاً لإرسال الفيديو", "warn");
+    return;
+  }
+  if(file.size > 15 * 1024 * 1024){
+    showToast("⚠️ الحد الأقصى للفيديو في الدردشة هو 15 ميجابايت لتوفير المساحة والسرعة", "warn", 4000);
+    return;
+  }
+  showToast("⏳ جاري رفع الفيديو القصير...", "info", 2500);
+  const vidUrl = (typeof uploadVideoToCloud === 'function') ? await uploadVideoToCloud(file) : null;
+  if(!vidUrl){
+    showToast("❌ تعذر رفع الفيديو الآن", "error");
+    return;
+  }
+  const msgText = `[فيديو] ${vidUrl}`;
+  const renderedHtml = `<video controls preload="metadata" playsinline style="max-width:230px;max-height:240px;border-radius:12px;display:block;background:#000"><source src="${escapeHtml(vidUrl)}"></video>`;
+  await _sendChatMediaMessage({
+    text: msgText,
+    lastMessage: "🎬 فيديو",
+    tempHtml: `🎬 جاري تجهيز الفيديو... <div class="chatTime">الآن ⏳</div>`,
+    renderedHtml,
+    msgTextAttr: "[فيديو]"
+  });
+}
+window.handleChatVideoSelected = handleChatVideoSelected;
 
 // 6. مشاركة رقم هاتفي داخل الشات
 
@@ -33988,6 +35134,57 @@ export async function startVoiceCall(options = {}){
 }
 window.startVoiceCall = startVoiceCall;
 
+window._isCallMinimized = false;
+
+window.updateFloatingVoiceCallBar = function(){
+  const bar = document.getElementById("floatingVoiceCallBar");
+  if(!bar) return;
+  if(!_currentVoiceCall || !window._isCallMinimized){
+    bar.classList.add("hidden");
+    return;
+  }
+  const nameEl = document.getElementById("floatingCallName");
+  const timerEl = document.getElementById("floatingCallTimer");
+  const muteBtn = document.getElementById("floatingCallMuteBtn");
+  if(nameEl) nameEl.textContent = _currentVoiceCall.targetName || "مكالمة جارية";
+  if(timerEl){
+    if(_currentVoiceCall.state === 'connected'){
+      const sec = Number(_currentVoiceCall.durationSeconds || 0);
+      const m = Math.floor(sec / 60).toString().padStart(2, '0');
+      const s = (sec % 60).toString().padStart(2, '0');
+      timerEl.textContent = `${m}:${s}`;
+    } else {
+      timerEl.textContent = "جاري الاتصال...";
+    }
+  }
+  if(muteBtn){
+    muteBtn.textContent = _currentVoiceCall.isMuted ? "🔇" : "🎤";
+    muteBtn.style.background = _currentVoiceCall.isMuted ? "#ef4444" : "rgba(255,255,255,0.18)";
+  }
+  bar.classList.remove("hidden");
+};
+
+window.minimizeVoiceCallModal = function(){
+  if(!_currentVoiceCall) return;
+  window._isCallMinimized = true;
+  const modal = document.getElementById("voiceCallModal");
+  if(modal) modal.classList.add("hidden");
+  window.updateFloatingVoiceCallBar();
+};
+
+window.restoreVoiceCallModal = function(){
+  window._isCallMinimized = false;
+  const bar = document.getElementById("floatingVoiceCallBar");
+  if(bar) bar.classList.add("hidden");
+  if(_currentVoiceCall){
+    const modal = document.getElementById("voiceCallModal");
+    if(modal){
+      modal.classList.remove("hidden");
+      modal.style.zIndex = "999999";
+    }
+  }
+};
+
 function _renderCallModalUI(mode){
   const modal = document.getElementById("voiceCallModal");
   if(!modal) return;
@@ -34004,6 +35201,8 @@ function _renderCallModalUI(mode){
   const call = _currentVoiceCall || {};
   const isIncoming = mode === 'incoming';
   const isActive = mode === 'active';
+
+  if(isIncoming) window._isCallMinimized = false;
 
   if(nameDisplay) nameDisplay.textContent = call.targetName || "المستخدم";
 
@@ -34030,8 +35229,14 @@ function _renderCallModalUI(mode){
     btnCellular.style.display = (mode === 'outgoing' && call.targetPhone) ? 'block' : 'none';
   }
 
-  modal.classList.remove("hidden");
-  modal.style.zIndex = "999999";
+  if(window._isCallMinimized && !isIncoming){
+    modal.classList.add("hidden");
+    window.updateFloatingVoiceCallBar();
+  } else {
+    modal.classList.remove("hidden");
+    modal.style.zIndex = "999999";
+    window.updateFloatingVoiceCallBar();
+  }
 }
 
 function _onCallConnected(){
@@ -34048,17 +35253,18 @@ function _onCallConnected(){
   _renderCallModalUI('active');
 
   const durEl = document.getElementById("callDurationTime") || document.getElementById("callDurationDisplay");
+  const floatTimerEl = document.getElementById("floatingCallTimer");
   if(_callDurationTimer) clearInterval(_callDurationTimer);
 
   let seconds = 0;
   _callDurationTimer = setInterval(() => {
     seconds++;
     if(_currentVoiceCall) _currentVoiceCall.durationSeconds = seconds;
-    if(durEl){
-      const m = Math.floor(seconds / 60).toString().padStart(2, '0');
-      const s = (seconds % 60).toString().padStart(2, '0');
-      durEl.textContent = `${m}:${s}`;
-    }
+    const m = Math.floor(seconds / 60).toString().padStart(2, '0');
+    const s = (seconds % 60).toString().padStart(2, '0');
+    const txt = `${m}:${s}`;
+    if(durEl) durEl.textContent = txt;
+    if(floatTimerEl) floatTimerEl.textContent = txt;
   }, 1000);
 }
 
@@ -34146,6 +35352,10 @@ export function endVoiceCall(reason = 'user_ended'){
     pulseRing.style.opacity = '0.4';
   }
 
+  window._isCallMinimized = false;
+  const floatBar = document.getElementById("floatingVoiceCallBar");
+  if(floatBar) floatBar.classList.add("hidden");
+
   const modal = document.getElementById("voiceCallModal");
   if(modal) modal.classList.add("hidden");
 
@@ -34173,6 +35383,7 @@ export function toggleCallMute(){
   if(btn){
     btn.classList.toggle("callBtnActiveMuted", _currentVoiceCall.isMuted);
   }
+  if(typeof window.updateFloatingVoiceCallBar === 'function') window.updateFloatingVoiceCallBar();
   showToast(_currentVoiceCall.isMuted ? "تم إغلاق المايك 🔇" : "تم فتح المايك 🎤", "info", 1100);
 }
 window.toggleCallMute = toggleCallMute;
