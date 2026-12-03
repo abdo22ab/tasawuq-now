@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=258').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=261').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -88,7 +88,7 @@ window.openInbox = window.openInbox || function() {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=238">
+<link rel="stylesheet" href="style.css?v=239">
 
 <!-- وسوم تحسين محركات البحث ومشاركة الروابط (SEO & Social Sharing) -->
 
@@ -1250,25 +1250,41 @@ window.openInbox = window.openInbox || function() {
 
   </button>
 
-  <!-- 📍 كرت الموقع الجغرافي والبحث القريب (GPS) فوق تسجيل الخروج -->
+  <!-- 📍 كرت الموقع الجغرافي ومنطقتك الحالية في الملف الشخصي -->
 
-  <div class="accountGpsCard" onclick="requestAppGpsLocation(true)" style="background:var(--card);border:1px solid var(--border);border-radius:14px;padding:12px 14px;margin-top:10px;margin-bottom:6px;cursor:pointer;display:flex;align-items:center;justify-content:space-between;box-shadow:0 1px 3px rgba(0,0,0,0.04);">
+  <div class="accountGpsCard" style="background:var(--card);border:1.5px solid var(--border);border-radius:14px;padding:12px 14px;margin-top:10px;margin-bottom:6px;box-shadow:0 1px 3px rgba(0,0,0,0.04);">
 
-    <div style="display:flex;align-items:center;gap:12px;">
+    <div onclick="requestAppGpsLocation(true)" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
 
-      <div style="width:38px;height:38px;border-radius:10px;background:#e0f2fe;color:#0284c7;display:flex;align-items:center;justify-content:center;font-size:20px;">📍</div>
+      <div style="display:flex;align-items:center;gap:12px;min-width:0;">
 
-      <div>
+        <div style="width:38px;height:38px;border-radius:10px;background:#e0f2fe;color:#0284c7;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">📍</div>
 
-        <div style="font-weight:800;font-size:13.5px;color:var(--text);">الموقع الجغرافي (GPS)</div>
+        <div style="min-width:0;">
 
-        <div id="accountGpsStatusText" style="font-size:11px;color:var(--muted);margin-top:2px;">اضغط لتفعيل موقعك وعرض الأقرب لك بالكيلومتر</div>
+          <div style="font-weight:800;font-size:13.5px;color:var(--text);">الموقع الجغرافي (GPS)</div>
+
+          <div id="accountGpsStatusText" style="font-size:11px;color:var(--muted);margin-top:2px;">اضغط لتحديد موقعك بدقة بالـ GPS</div>
+
+        </div>
 
       </div>
 
+      <span id="accountGpsBadge" style="font-size:11px;padding:4px 9px;border-radius:8px;font-weight:800;background:#e0f2fe;color:#0284c7;white-space:nowrap;flex-shrink:0;">تحديد 🎯</span>
+
     </div>
 
-    <span id="accountGpsBadge" style="font-size:11px;padding:3px 8px;border-radius:8px;font-weight:700;background:#f1f5f9;color:#64748b;">تحديث 🔄</span>
+    <div style="display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px dashed var(--border);">
+
+      <label for="accountRegionSelect" style="font-size:12px;font-weight:800;color:var(--text);white-space:nowrap;margin:0;">🏠 منطقتك:</label>
+
+      <select id="accountRegionSelect" onchange="if(typeof onAccountRegionChanged==='function')onAccountRegionChanged(this.value)" style="flex:1;min-width:0;padding:7px 10px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-family:inherit;font-size:12.5px;font-weight:800;">
+
+        <option value="">اختر منطقتك (أنت وين قاعد)</option>
+
+      </select>
+
+    </div>
 
   </div>
 
@@ -1406,6 +1422,7 @@ window.openInbox = window.openInbox || function() {
 <div class="formArea">
 
 <div id="restaurantTopHistoryArea" style="display:none;margin-bottom:12px"></div>
+<div id="storesProximityBar" style="display:none;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;background:linear-gradient(135deg,#ecfdf5,#f0f9ff);border:1.5px solid #a7f3d0;border-radius:12px;padding:9px 12px;margin-bottom:10px;font-size:12px"></div>
 <div class="field" style="margin:8px 0"><input id="storeSearch" placeholder="🔍 ابحث عن متجر..." oninput="renderStoresList()"></div>
 
 <div id="storesList"><div class="reportsEmpty">⏳ جاري تحميل المتاجر...</div></div>
@@ -1826,6 +1843,22 @@ window.openInbox = window.openInbox || function() {
     <input type="tel" id="restCustPhone" placeholder="09xxxxxxxx" dir="ltr" readonly style="text-align:left;padding:8px 10px;font-size:13px;border-radius:8px;border:1px solid var(--border);width:100%;box-sizing:border-box;background:var(--bg);color:var(--text);font-weight:800">
 
     <div id="restCustAuthBox" style="margin-top:6px;font-size:11.5px;line-height:1.5;border-radius:8px;padding:7px 9px"></div>
+
+  </div>
+
+  <div class="field" style="margin-bottom:8px">
+
+    <label style="font-size:11.5px;font-weight:700">📍 مدينتك الحالية (يجب أن تكون قريبة من المطعم):</label>
+
+    <div style="display:flex;gap:6px;align-items:center">
+
+      <select id="restCustCity" onchange="if(typeof onRestCustCityChange==='function')onRestCustCityChange()" style="flex:1;padding:8px 10px;font-size:13px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--text)"></select>
+
+      <button type="button" onclick="if(typeof verifyRestCartGps==='function')verifyRestCartGps()" style="padding:8px 10px;border-radius:8px;border:1.5px solid #0284c7;background:#f0f9ff;color:#0284c7;font-size:11.5px;font-weight:800;cursor:pointer;white-space:nowrap;font-family:inherit">🎯 تحديد موقعي</button>
+
+    </div>
+
+    <div id="restCustProximityNote" style="margin-top:5px;font-size:11.5px;line-height:1.5;border-radius:8px;padding:7px 9px;display:none"></div>
 
   </div>
 
@@ -3421,6 +3454,20 @@ window.openInbox = window.openInbox || function() {
         <button type="button" class="btnGhost accountBtn" style="margin-top:0;margin-bottom:14px;padding:9px" onclick="saveMyEmail()">📧 حفظ / ربط البريد الإلكتروني</button>
       </div>
 
+      <!-- 📍 بطاقة منطقتك الحالية وتحديد الموقع بالـ GPS -->
+      <div class="field" style="margin-bottom:14px;padding:12px;border-radius:14px;background:var(--bg);border:1.5px solid var(--border)">
+        <label style="margin-bottom:8px;display:block">📍 منطقتك الحالية (أنت وين قاعد الآن)</label>
+        <select id="myProfileCity" style="width:100%;box-sizing:border-box;padding:11px 12px;border:1.5px solid var(--border);border-radius:12px;font-size:14px;font-weight:800;background:var(--card);color:var(--text);font-family:inherit;margin-bottom:8px">
+          <option value="">اختر مدينتك / منطقتك</option>
+        </select>
+        <input id="myProfileArea" maxlength="60" placeholder="اسم الحي أو المنطقة بالتفصيل (مثلاً: حي الأندلس، قرب جزيرة...)" style="width:100%;box-sizing:border-box;padding:11px 12px;border:1.5px solid var(--border);border-radius:12px;font-size:13.5px;background:var(--card);color:var(--text);font-family:inherit;margin-bottom:8px">
+        <div id="profileGpsLiveInfo" style="font-size:11.5px;color:var(--muted);margin-bottom:8px;line-height:1.5">اضغط على تحديد الموقع بالـ GPS لالتقاط منطقتك بدقة.</div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button type="button" id="btnProfileDetectGps" onclick="if(typeof detectProfileRegionGps==='function')detectProfileRegionGps(this)" style="flex:1;min-width:140px;padding:9px 12px;border-radius:10px;border:1.5px solid #38bdf8;background:#e0f2fe;color:#0369a1;font-size:12.5px;font-weight:800;cursor:pointer;font-family:inherit">🎯 حدد مكاني بالـ GPS</button>
+          <button type="button" onclick="if(typeof saveMyRegion==='function')saveMyRegion()" style="flex:1;min-width:120px;padding:9px 12px;border-radius:10px;border:none;background:#0284c7;color:#fff;font-size:12.5px;font-weight:800;cursor:pointer;font-family:inherit">💾 حفظ منطقتي</button>
+        </div>
+      </div>
+
 
       <!-- 🔒 خيار إظهار أو إخفاء رقم الهاتف في الملف الشخصي -->
       <div style="display:flex;align-items:center;justify-content:space-between;background:var(--bg);border:1.5px solid var(--border);border-radius:14px;padding:12px 14px;margin-bottom:14px">
@@ -3500,43 +3547,83 @@ window.openInbox = window.openInbox || function() {
 
       </div>
 
-      <!-- أزرار الإجراءات العلوية المرتبة بدون تكرار -->
+      <!-- أزرار الإجراءات العلوية: زر المكالمة فقط بالخارج + قائمة الثلاث نقاط (⋮) مثل واتساب -->
 
-      <div style="display:flex;align-items:center;gap:7px;flex:0 0 auto">
+      <div style="display:flex;align-items:center;gap:7px;flex:0 0 auto;position:relative">
 
         <button type="button" id="chatHeaderCallBtn" class="chatHeaderIconBtn call" title="اتصال صوتي مباشر مجاني" onclick="chatActionCall()">📞</button>
 
-        <button type="button" id="chatHeaderRefreshBtn" class="chatHeaderIconBtn refresh" title="تحديث المحادثة لحظياً" onclick="refreshActiveChat(true)">🔄</button>
+        <button type="button" id="chatHeaderMoreBtn" class="chatHeaderIconBtn more" title="خيارات المحادثة" onclick="toggleChatMoreMenu(event)">⋮</button>
 
-        <button type="button" id="chatHeaderDeleteBtn" class="chatHeaderIconBtn del" title="حذف رسائل محددة" onclick="toggleChatSelectionMode()">🗑️</button>
+        <div id="chatMoreDropdown" class="chatMoreDropdown hidden" onclick="event.stopPropagation()">
 
-        <button type="button" id="chatHeaderReportBtn" class="chatHeaderIconBtn warn" title="إبلاغ عن محادثة" onclick="chatActionReport()">🚩</button>
+          <button type="button" id="chatMoreCopyItem" class="chatMoreItem hidden" onclick="closeChatMoreMenu();copySelectedChatMessages()">
+
+            <span>📋</span><span>نسخ المحدد</span>
+
+          </button>
+
+          <button type="button" id="chatMoreDeleteItem" class="chatMoreItem danger hidden" onclick="closeChatMoreMenu();confirmDeleteSelectedChatMessages()">
+
+            <span>🗑️</span><span>حذف المحدد</span>
+
+          </button>
+
+          <button type="button" id="chatMoreSelectItem" class="chatMoreItem" onclick="closeChatMoreMenu();toggleChatSelectionMode()">
+
+            <span>☑️</span><span>تحديد (نسخ / حذف)</span>
+
+          </button>
+
+          <button type="button" id="chatMoreRefreshItem" class="chatMoreItem" onclick="closeChatMoreMenu();refreshActiveChat(true)">
+
+            <span>🔄</span><span>تحديث المحادثة</span>
+
+          </button>
+
+          <button type="button" class="chatMoreItem" onclick="closeChatMoreMenu();chatActionReport()">
+
+            <span>🚩</span><span>إبلاغ عن المحادثة</span>
+
+          </button>
+
+          <button type="button" class="chatMoreItem" onclick="closeChatMoreMenu();if(window._chatSelectMode)cancelChatSelection()">
+
+            <span>✕</span><span>إلغاء</span>
+
+          </button>
+
+        </div>
 
       </div>
 
     </div>
 
-    <!-- شريط وضع تحديد الرسائل والحذف من الطرفين -->
+    <!-- شريط وضع تحديد الرسائل المصغر (نسخ / حذف / تحديد الكل) -->
 
-    <div id="chatSelectionBar" style="display:none;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--card);border-bottom:2px solid #ef4444;box-shadow:0 3px 10px rgba(0,0,0,0.06);flex:0 0 auto">
+    <div id="chatSelectionBar" style="display:none;align-items:center;justify-content:space-between;padding:6px 12px;background:var(--card);border-bottom:1.5px solid #0284c7;box-shadow:0 2px 8px rgba(0,0,0,0.05);flex:0 0 auto;gap:6px">
 
-      <div style="display:flex;align-items:center;gap:10px">
+      <div style="display:flex;align-items:center;gap:6px;min-width:0">
 
-        <button type="button" onclick="cancelChatSelection()" style="background:none;border:none;font-size:18px;color:var(--text);cursor:pointer;padding:2px 6px" title="إلغاء التحديد">✕</button>
+        <button type="button" onclick="cancelChatSelection()" style="background:none;border:none;font-size:16px;color:var(--text);cursor:pointer;padding:2px 5px;line-height:1" title="إلغاء">✕</button>
 
-        <div style="font-weight:900;font-size:13px;color:var(--text)" id="chatSelectionCount">اضغط على أي رسالة لتحديدها</div>
+        <div style="font-weight:800;font-size:12px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" id="chatSelectionCount">اختر رسالة</div>
 
       </div>
 
-      <div style="display:flex;align-items:center;gap:8px">
+      <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
 
-        <button type="button" onclick="selectAllChatMessages()" class="btnGhost" style="padding:5px 10px;font-size:11.5px;border:1px solid var(--border);border-radius:8px;margin:0">تحديد الكل</button>
+        <button type="button" onclick="selectAllChatMessages()" class="chatSelMiniBtn" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">الكل</button>
 
-        <button type="button" id="btnConfirmDeleteMsgs" onclick="confirmDeleteSelectedChatMessages()" style="background:#ef4444;color:#fff;border:none;border-radius:18px;padding:6px 14px;font-size:12px;font-weight:800;cursor:pointer;display:flex;align-items:center;gap:5px;box-shadow:0 2px 8px rgba(239,68,68,0.3);opacity:0.5;pointer-events:none">
+        <button type="button" id="btnCopySelectedMsgs" onclick="copySelectedChatMessages()" class="chatSelMiniBtn" style="background:#0284c7;color:#fff;border:none;opacity:0.45;pointer-events:none">
 
-          <span>🗑️</span>
+          <span>📋</span><span>نسخ</span>
 
-          <span>حذف من الطرفين</span>
+        </button>
+
+        <button type="button" id="btnConfirmDeleteMsgs" onclick="confirmDeleteSelectedChatMessages()" class="chatSelMiniBtn" style="background:#ef4444;color:#fff;border:none;opacity:0.45;pointer-events:none">
+
+          <span>🗑️</span><span>حذف</span>
 
         </button>
 
@@ -3594,12 +3681,34 @@ window.openInbox = window.openInbox || function() {
 
     <div id="chatInputArea" style="padding:10px 12px calc(10px + env(safe-area-inset-bottom, 0px));background:var(--card);border-top:1.5px solid var(--border);display:flex;gap:8px;align-items:center;flex:0 0 auto;position:relative;box-shadow:0 -4px 16px rgba(0,0,0,0.03);width:100%;box-sizing:border-box;">
 
-      <input type="file" id="chatPhotoInput" accept="image/*" style="display:none" onchange="handleChatPhotoSelected(event)">
+      <input type="file" id="chatPhotoInput" accept="image/*" multiple style="position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleChatPhotoSelected(event)">
+      <input type="file" id="chatFileInput" accept=".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.rar,.csv,application/pdf" style="position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleChatFileSelected(event)">
+      <input type="file" id="chatVideoInput" accept="video/*" style="position:fixed;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleChatVideoSelected(event)">
 
-      <!-- أزرار الإرفاق الفاخرة (كاميرا ورقم هاتف) -->
+      <!-- قائمة زر الموجب (+) المنبثقة لإرسال الصور والملفات والفيديو ورقم الهاتف -->
+      <div id="chatPlusMenu" class="chatPlusMenu hidden" onclick="event.stopPropagation()">
+        <button type="button" class="chatPlusOption" onclick="triggerChatPhotoPicker()">
+          <span class="chatPlusOptionIcon" style="background:#e0f2fe;color:#0284c7">🖼️</span>
+          <span>صورة</span>
+        </button>
+        <button type="button" class="chatPlusOption" onclick="triggerChatFilePicker()">
+          <span class="chatPlusOptionIcon" style="background:#fef3c7;color:#d97706">📎</span>
+          <span>ملف</span>
+        </button>
+        <button type="button" class="chatPlusOption" onclick="triggerChatVideoPicker()">
+          <span class="chatPlusOptionIcon" style="background:#f3e8ff;color:#7e22ce">🎬</span>
+          <span>فيديو (≤15MB)</span>
+        </button>
+        <button type="button" class="chatPlusOption" onclick="closeChatPlusMenu();shareMyPhoneInChat()">
+          <span class="chatPlusOptionIcon" style="background:#dcfce7;color:#15803d">📱</span>
+          <span>مشاركة رقمي</span>
+        </button>
+      </div>
+
+      <!-- أزرار الإرفاق: زر الموجب (+) + زر الكاميرا السريع -->
       <div id="chatNormalAttachBtns" style="display:flex;gap:6px;align-items:center;flex-shrink:0">
-        <button type="button" class="chatAttachBtn luxuryCam" onclick="document.getElementById('chatPhotoInput').click()" title="إرسال صورة 📷">📷</button>
-        <button type="button" class="chatAttachBtn luxuryPhone" onclick="shareMyPhoneInChat()" title="مشاركة رقم هاتفي 📱">📱</button>
+        <button type="button" id="btnChatPlusMenu" class="chatAttachBtn luxuryPlus" onclick="toggleChatPlusMenu(event)" title="إرفاق صورة أو ملف +">➕</button>
+        <button type="button" class="chatAttachBtn luxuryCam" onclick="triggerChatPhotoPicker()" title="إرسال صورة 📷">📷</button>
       </div>
 
       <!-- حقل الكتابة الراقي (الفراغ: عند الضغط عليه تفتح لوحة المفاتيح للكتابة) -->
@@ -3640,37 +3749,39 @@ window.openInbox = window.openInbox || function() {
 
     <div id="deleteChatConfirmModal" class="overlay hidden" style="background:rgba(0,0,0,0.65);align-items:center;justify-content:center;z-index:9999;backdrop-filter:blur(3px)">
 
-      <div class="sheet" style="max-width:360px;width:92%;border-radius:22px;padding:24px 20px;text-align:center;box-shadow:0 15px 40px rgba(0,0,0,0.35);background:var(--card)">
+      <div class="sheet" style="max-width:320px;width:90%;border-radius:18px;padding:18px 16px;text-align:center;box-shadow:0 15px 40px rgba(0,0,0,0.35);background:var(--card)">
 
-        <div style="width:56px;height:56px;border-radius:50%;background:#fee2e2;color:#ef4444;font-size:26px;display:flex;align-items:center;justify-content:center;margin:0 auto 12px;box-shadow:0 4px 12px rgba(239,68,68,0.2)">🗑️</div>
+        <div style="width:42px;height:42px;border-radius:50%;background:#fee2e2;color:#ef4444;font-size:20px;display:flex;align-items:center;justify-content:center;margin:0 auto 10px">🗑️</div>
 
-        <h3 style="margin:0 0 6px;font-size:17px;font-weight:900;color:var(--text)">حذف الرسائل</h3>
+        <h3 style="margin:0 0 4px;font-size:15px;font-weight:900;color:var(--text)">حذف الرسائل</h3>
 
-        <p style="margin:0 0 18px;font-size:13px;color:var(--muted);line-height:1.5" id="deleteChatConfirmText">
+        <p style="margin:0 0 14px;font-size:12px;color:var(--muted);line-height:1.45" id="deleteChatConfirmText">
 
-          اختر طريقة الحذف المناسبة لك:
+          اختر طريقة الحذف:
 
         </p>
 
-        <div style="display:flex;flex-direction:column;gap:10px">
+        <div style="display:flex;flex-direction:column;gap:8px">
 
           <!-- 1. الحذف لدى الجميع (من الطرفين) -->
 
-          <button type="button" id="btnDeleteForEveryone" onclick="executeDeleteSelectedChatMessages('everyone')" style="background:#ef4444;color:#fff;border:none;border-radius:14px;padding:12px;font-size:13.5px;font-weight:800;cursor:pointer;box-shadow:0 3px 10px rgba(239,68,68,0.3);display:flex;align-items:center;justify-content:center;gap:6px">
+          <button type="button" id="btnDeleteForEveryone" onclick="executeDeleteSelectedChatMessages('everyone')" style="background:#ef4444;color:#fff;border:none;border-radius:11px;padding:9px 12px;font-size:12.5px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
 
             <span>🗑️</span>
 
-            <span>الحذف لدى الجميع (من الطرفين)</span>
+            <span>الحذف من الطرفين</span>
 
           </button>
 
           <!-- 2. الحذف لدي فقط (من عندي) -->
 
-          <button type="button" id="btnDeleteForMe" onclick="executeDeleteSelectedChatMessages('for_me')" style="background:var(--bg);color:var(--text);border:1.5px solid var(--border);border-radius:14px;padding:12px;font-size:13.5px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
+          <button type="button" id="btnDeleteForMe" onclick="executeDeleteSelectedChatMessages('for_me')" style="background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:11px;padding:9px 12px;font-size:12.5px;font-weight:800;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:6px">
 
             <span>👁️‍🗨️</span>
 
-            <span>الحذف لدي فقط (من عندي)</span>
+            <span>الحذف لدي فقط</span>
+
+          </button>
 
           </button>
 
@@ -3830,12 +3941,14 @@ window.openInbox = window.openInbox || function() {
 </style>
 
 <div id="voiceCallModal" class="overlay hidden" style="background:radial-gradient(circle at top, rgba(30,41,59,0.97) 0%, rgba(11,15,25,0.98) 100%);align-items:center;justify-content:center;z-index:999999;backdrop-filter:blur(24px) saturate(180%);direction:rtl">
-  <div style="max-width:370px;width:92%;border-radius:36px;padding:34px 24px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.12);background:rgba(30,41,59,0.75);border:1px solid rgba(255,255,255,0.14);color:#fff;backdrop-filter:blur(20px)">
+  <div style="max-width:370px;width:92%;border-radius:36px;padding:24px 24px 30px;text-align:center;box-shadow:0 30px 80px rgba(0,0,0,0.7), inset 0 1px 0 rgba(255,255,255,0.12);background:rgba(30,41,59,0.75);border:1px solid rgba(255,255,255,0.14);color:#fff;backdrop-filter:blur(20px)">
     
-    <!-- شارة نوع المكالمة الفاخرة: صوتية بدون فيديو -->
-    <div style="display:inline-flex;align-items:center;gap:6px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.14);border-radius:20px;padding:5px 14px;font-size:12px;font-weight:800;color:#94a3b8;margin-bottom:22px">
-      <span style="font-size:14px">🎙️</span>
-      <span>مكالمة صوتية مباشرة (بدون فيديو)</span>
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:16px">
+      <button type="button" id="btnMinimizeVoiceCall" onclick="if(typeof minimizeVoiceCallModal==='function')minimizeVoiceCallModal()" style="background:rgba(255,255,255,0.12);border:1px solid rgba(255,255,255,0.2);color:#e2e8f0;border-radius:16px;padding:5px 12px;font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit">▾ تصغير ومتابعة التصفح</button>
+      <div style="display:inline-flex;align-items:center;gap:5px;background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.14);border-radius:16px;padding:4px 10px;font-size:11px;font-weight:800;color:#94a3b8">
+        <span>🎙️</span>
+        <span>مكالمة صوتية</span>
+      </div>
     </div>
 
     <!-- صورة الطرف الآخر مع تأثير النبض وذبذبات الصوت الحية -->
@@ -3915,6 +4028,46 @@ window.openInbox = window.openInbox || function() {
 <!-- عنصر الصوت لتشغيل المكالمة المباشرة -->
 <audio id="activeCallRemoteAudio" autoplay playsinline style="position:fixed;top:-9999px;left:-9999px;width:100px;height:40px;opacity:1;pointer-events:none"></audio>
 
+<!-- شريط المكالمة العائم للاستمرار في الدردشة وتصفح الموقع أثناء الاتصال -->
+<div id="floatingVoiceCallBar" class="hidden" onclick="if(typeof restoreVoiceCallModal==='function')restoreVoiceCallModal()">
+  <span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:#4ade80;box-shadow:0 0 0 3px rgba(74,222,128,0.28);animation:callLiveDot 1.3s infinite;flex-shrink:0"></span>
+  <div style="flex:1;min-width:0;display:flex;align-items:center;gap:8px">
+    <span id="floatingCallName" style="font-weight:900;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">مكالمة جارية</span>
+    <span id="floatingCallTimer" style="font-size:12px;font-weight:800;background:rgba(255,255,255,0.16);padding:2px 8px;border-radius:10px;font-family:monospace;direction:ltr">00:00</span>
+  </div>
+  <button type="button" id="floatingCallMuteBtn" class="floatingCallBtn" style="background:rgba(255,255,255,0.18);color:#fff" title="كتم/فتح المايك" onclick="event.stopPropagation();toggleCallMute()">🎤</button>
+  <button type="button" class="floatingCallBtn" style="background:#ef4444;color:#fff" title="إنهاء المكالمة" onclick="event.stopPropagation();endVoiceCall('ended')">✕</button>
+</div>
+
+<!-- نافذة معاينة وإرسال الصور المطورة في الدردشة -->
+<div id="chatPhotoPreviewModal" class="overlay hidden" style="background:rgba(15,23,42,0.92);align-items:center;justify-content:center;z-index:9600;backdrop-filter:blur(6px)">
+  <div class="sheet" style="max-width:420px;width:94%;border-radius:22px;padding:16px;background:var(--card);color:var(--text);display:flex;flex-direction:column;gap:12px;max-height:90vh">
+    <div style="display:flex;align-items:center;justify-content:space-between">
+      <div style="font-weight:900;font-size:14.5px">🖼️ معاينة الصورة قبل الإرسال</div>
+      <button type="button" onclick="if(typeof closeChatPhotoPreviewModal==='function')closeChatPhotoPreviewModal()" style="background:none;border:none;font-size:20px;color:var(--muted);cursor:pointer">✕</button>
+    </div>
+    <div style="background:#0f172a;border-radius:16px;padding:8px;display:flex;align-items:center;justify-content:center;min-height:200px;max-height:320px;overflow:hidden">
+      <img id="chatPhotoPreviewMain" src="" style="max-width:100%;max-height:300px;border-radius:12px;object-fit:contain">
+    </div>
+    <div id="chatPhotoPreviewThumbs" style="display:none;gap:6px;overflow-x:auto;padding-bottom:2px"></div>
+    <input type="text" id="chatPhotoCaptionInput" placeholder="أضف تعليقاً مع الصورة... (اختياري)" maxlength="250" style="width:100%;box-sizing:border-box;padding:10px 14px;border-radius:14px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-family:inherit;font-size:13.5px">
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button type="button" onclick="if(typeof closeChatPhotoPreviewModal==='function')closeChatPhotoPreviewModal()" class="btnGhost" style="padding:8px 14px;font-size:12.5px;border-radius:12px;margin:0;width:auto">إلغاء</button>
+      <button type="button" id="btnSendQueuedChatPhotos" onclick="if(typeof sendQueuedChatPhotos==='function')sendQueuedChatPhotos()" class="btnMain" style="padding:9px 18px;font-size:13px;border-radius:12px;margin:0;width:auto">🚀 إرسال الآن</button>
+    </div>
+  </div>
+</div>
+
+<!-- عارض الصور داخل التطبيق (Lightbox) -->
+<div id="chatMediaLightbox" class="overlay hidden" style="background:rgba(0,0,0,0.95);align-items:center;justify-content:center;z-index:9800;flex-direction:column;padding:16px" onclick="if(event.target===this && typeof closeChatMediaLightbox==='function')closeChatMediaLightbox()">
+  <div style="width:100%;max-width:680px;display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;color:#fff">
+    <a id="chatLightboxDownload" href="#" download="photo.jpg" target="_blank" style="background:rgba(255,255,255,0.16);color:#fff;padding:6px 14px;border-radius:12px;font-size:12.5px;font-weight:800;text-decoration:none">⬇️ حفظ الصورة</a>
+    <button type="button" onclick="if(typeof closeChatMediaLightbox==='function')closeChatMediaLightbox()" style="background:rgba(255,255,255,0.18);border:none;color:#fff;width:36px;height:36px;border-radius:50%;font-size:18px;cursor:pointer">✕</button>
+  </div>
+  <img id="chatLightboxImg" src="" style="max-width:95vw;max-height:76vh;border-radius:14px;object-fit:contain;box-shadow:0 20px 50px rgba(0,0,0,0.6)">
+  <div id="chatLightboxCaption" style="color:#e2e8f0;font-size:13.5px;font-weight:700;margin-top:12px;text-align:center;max-width:90%"></div>
+</div>
+
 
 <!-- 🚀 موجه الروابط الفوري وثبات الريفريش اللحظي للموقع -->
 <script>
@@ -3959,7 +4112,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=283"></script>
+<script type="module" src="app.js?v=286"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
