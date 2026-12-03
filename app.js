@@ -494,93 +494,133 @@ window.isPostMine = function(p, allowStore = false){
 window.resolveAndSyncUserProfile = async function(user){
   if(!user) return null;
   const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
-  
-  // 1. Identify clean phone
-  let cleanPh = "";
-  if(user.phoneNumber) cleanPh = String(user.phoneNumber).replace(/[^0-9]/g, '');
-  if(!cleanPh && user.email){
-    const m = user.email.match(/(?:wa_)?(\d{9,14})/);
-    if(m) cleanPh = m[1];
-  }
-  // Look up phone by user email in Supabase/Firebase if logged in with Google/Email
-  if(!cleanPh && user.email && sb){
-    try {
-      const { data: pEmail } = await sb.from("phones").select("phone,uid").eq("email", user.email.toLowerCase()).limit(1);
-      if(pEmail && pEmail[0] && pEmail[0].phone){
-        cleanPh = String(pEmail[0].phone).replace(/[^0-9]/g, '');
-      }
-    } catch(e){}
-    if(!cleanPh){
-      try {
-        const { data: profEmail } = await sb.from("profiles").select("phone,id").eq("email", user.email.toLowerCase()).limit(1);
-        if(profEmail && profEmail[0] && profEmail[0].phone){
-          cleanPh = String(profEmail[0].phone).replace(/[^0-9]/g, '');
-        }
-      } catch(e){}
-    }
-  }
 
-  if(cleanPh && cleanPh.startsWith("0")) cleanPh = "218" + cleanPh.slice(1);
+  const rawEmail = String(user.email || "").toLowerCase().trim();
+  const isWaAuthEmail = !rawEmail || rawEmail.startsWith("wa_") || rawEmail.endsWith("@tasawuq.ly") || rawEmail.endsWith("@tasawuqnow.com");
+  const realAuthEmail = !isWaAuthEmail && rawEmail.includes("@") ? rawEmail : "";
+
+  // 1. Identify auth phone hints (wa_ email is ONLY a fallback hint if profiles.phone is missing!)
+  let authPhone = "";
+  if(user.phoneNumber) authPhone = String(user.phoneNumber).replace(/[^0-9]/g, '');
+  let waEmailPhoneHint = "";
+  if(!authPhone && rawEmail && rawEmail.startsWith("wa_")){
+    const m = rawEmail.split("@")[0].match(/(\d{9,14})/);
+    if(m) waEmailPhoneHint = m[1];
+  }
+  if(authPhone && authPhone.startsWith("0")) authPhone = "218" + authPhone.slice(1);
+  if(waEmailPhoneHint && waEmailPhoneHint.startsWith("0")) waEmailPhoneHint = "218" + waEmailPhoneHint.slice(1);
 
   // Check if this is genuinely Abdo Alkera
   const isAbdo = (typeof isAbdoAccount === 'function')
                  ? isAbdoAccount(user, null)
                  : (ABDO_UIDS.includes(user.uid) ||
-                    (user.email && user.email.toLowerCase() === 'abdoalk73@gmail.com') ||
+                    rawEmail === 'abdoalk73@gmail.com' ||
                     isAbdoWaEmail(user.email) ||
                     user.phoneNumber === '+218928476784');
 
-  if(isAbdo){
-    cleanPh = "218928476784";
-  }
+  let cleanPh = isAbdo ? "218928476784" : (authPhone || "");
 
   // 2. Locate master profile and collect all linked UIDs for this account
   let master = null;
   let masterUid = user.uid;
   const linkedUids = new Set([user.uid]);
+  let activePhoneRow = null;
 
   if(sb){
+    const pickBestProfile = (rows) => {
+      if(!Array.isArray(rows) || !rows.length) return null;
+      return rows.find(r => r.email && !String(r.email).toLowerCase().startsWith("wa_") && r.member_no != null && r.phone && r.name && r.name !== "مستخدم") ||
+        rows.find(r => r.email && !String(r.email).toLowerCase().startsWith("wa_") && r.name && r.name !== "مستخدم") ||
+        rows.find(r => r.member_no != null && r.phone && r.name && r.name !== "مستخدم") ||
+        rows.find(r => r.member_no != null && r.name && r.name !== "مستخدم") ||
+        rows.find(r => r.phone && r.name && r.name !== "مستخدم") ||
+        rows.find(r => r.name && r.name !== "مستخدم") ||
+        rows[0];
+    };
+
     try {
       const orConds = [`id.eq.${user.uid}`];
-      if(cleanPh) orConds.push(`phone.eq.${cleanPh}`);
-      if(user.email && !user.email.toLowerCase().startsWith("wa_")){
-        orConds.push(`email.eq.${user.email.toLowerCase()}`);
+      if(authPhone) orConds.push(`phone.eq.${authPhone}`);
+      if(realAuthEmail) orConds.push(`email.eq.${realAuthEmail}`);
+
+      let { data: matchedProfs } = await sb.from("profiles").select("*").or(orConds.join(",")).limit(15);
+      matchedProfs = Array.isArray(matchedProfs) ? matchedProfs : [];
+
+      // Look up phones by uid/realEmail first (never let legacy wa_<OLD> email clobber updated phone!)
+      const phoneOrConds = [`uid.eq.${user.uid}`];
+      if(realAuthEmail) phoneOrConds.push(`email.eq.${realAuthEmail}`);
+      const { data: myPhonesRows } = await sb.from("phones").select("*").or(phoneOrConds.join(",")).limit(5);
+      if(Array.isArray(myPhonesRows) && myPhonesRows.length > 0){
+        activePhoneRow = myPhonesRows[0];
+        myPhonesRows.forEach(pr => { if(pr && pr.uid) linkedUids.add(pr.uid); });
       }
-      const { data: matchedProfs } = await sb.from("profiles").select("*").or(orConds.join(",")).limit(15);
-      if(Array.isArray(matchedProfs) && matchedProfs.length > 0){
+
+      // Only query waEmailPhoneHint if we haven't found an explicit profile/phone for user.uid yet
+      if(waEmailPhoneHint && matchedProfs.length === 0 && !activePhoneRow){
+        const { data: pByHint } = await sb.from("phones").select("*").eq("phone", waEmailPhoneHint).limit(5);
+        if(Array.isArray(pByHint) && pByHint[0]){
+          activePhoneRow = pByHint[0];
+          if(pByHint[0].uid) linkedUids.add(pByHint[0].uid);
+        }
+        const { data: profByHint } = await sb.from("profiles").select("*").eq("phone", waEmailPhoneHint).limit(5);
+        if(Array.isArray(profByHint)){
+          profByHint.forEach(r => { if(r && r.id && !matchedProfs.some(x => x.id === r.id)) matchedProfs.push(r); });
+        }
+      }
+
+      // Expand search via discovered real email / phone / uid so Google <-> WhatsApp aliases reunite completely
+      const extraConds = [];
+      matchedProfs.forEach(r => {
+        if(!r) return;
+        const rEm = String(r.email || "").toLowerCase().trim();
+        if(rEm && !rEm.startsWith("wa_") && !rEm.endsWith("@tasawuq.ly") && !rEm.endsWith("@tasawuqnow.com")){
+          extraConds.push(`email.eq.${rEm}`);
+        }
+        if(r.phone) extraConds.push(`phone.eq.${r.phone}`);
+      });
+      if(activePhoneRow && activePhoneRow.uid) extraConds.push(`id.eq.${activePhoneRow.uid}`);
+      if(activePhoneRow && activePhoneRow.email && !String(activePhoneRow.email).toLowerCase().startsWith("wa_")){
+        extraConds.push(`email.eq.${String(activePhoneRow.email).toLowerCase().trim()}`);
+      }
+      if(extraConds.length > 0){
+        const { data: extraProfs } = await sb.from("profiles").select("*").or(Array.from(new Set(extraConds)).join(",")).limit(15);
+        if(Array.isArray(extraProfs)){
+          extraProfs.forEach(r => {
+            if(r && r.id && !matchedProfs.some(x => x.id === r.id)) matchedProfs.push(r);
+          });
+        }
+      }
+
+      if(matchedProfs.length > 0){
         matchedProfs.forEach(r => { if(r && r.id) linkedUids.add(r.id); });
-        const bestProf =
-          matchedProfs.find(r => r.email && !String(r.email).toLowerCase().startsWith("wa_") && r.name && r.name !== "مستخدم") ||
-          matchedProfs.find(r => r.member_no != null && r.name && r.name !== "مستخدم") ||
-          matchedProfs.find(r => r.name && r.name !== "مستخدم") ||
-          matchedProfs[0];
+        const bestProf = pickBestProfile(matchedProfs);
         if(bestProf){
           master = objectFromDb(bestProf);
           masterUid = bestProf.id || user.uid;
+          if(!activePhoneRow && masterUid){
+            const { data: mPh } = await sb.from("phones").select("*").eq("uid", masterUid).limit(5);
+            if(Array.isArray(mPh) && mPh[0]) activePhoneRow = mPh[0];
+          }
+        }
+      } else if(activePhoneRow && activePhoneRow.uid){
+        const { data: pProfs } = await sb.from("profiles").select("*").eq("id", activePhoneRow.uid).limit(1);
+        if(pProfs && pProfs[0]){
+          master = objectFromDb(pProfs[0]);
+          masterUid = pProfs[0].id || activePhoneRow.uid;
+        } else {
+          masterUid = activePhoneRow.uid;
         }
       }
     } catch(e){}
-
-    if(cleanPh){
-      try {
-        const { data: pRows } = await sb.from("phones").select("*").eq("phone", cleanPh).limit(5);
-        if(Array.isArray(pRows) && pRows[0] && pRows[0].uid){
-          linkedUids.add(pRows[0].uid);
-          if(!master || masterUid === user.uid || pRows[0].uid !== user.uid){
-            const { data: pProfs } = await sb.from("profiles").select("*").eq("id", pRows[0].uid).limit(1);
-            if(pProfs && pProfs[0] && pProfs[0].name && pProfs[0].name !== "مستخدم"){
-              if(!master || !master.memberNo || (pProfs[0].email && !String(pProfs[0].email).startsWith("wa_"))){
-                master = objectFromDb(pProfs[0]);
-                masterUid = pProfs[0].id;
-              }
-            } else if(!master) {
-              masterUid = pRows[0].uid;
-            }
-          }
-        }
-      } catch(e){}
-    }
   }
+
+  if(!cleanPh && activePhoneRow && activePhoneRow.phone){
+    cleanPh = String(activePhoneRow.phone).replace(/[^0-9]/g, '');
+  }
+  if(!cleanPh && !(master && master.phone) && waEmailPhoneHint){
+    cleanPh = waEmailPhoneHint;
+  }
+  if(cleanPh && cleanPh.startsWith("0")) cleanPh = "218" + cleanPh.slice(1);
 
   // Fallback check via adapter if needed
   if(!master){
@@ -650,7 +690,9 @@ window.resolveAndSyncUserProfile = async function(user){
   const finalMemberNo = (master && (master.memberNo != null ? master.memberNo : master.member_no) && (isAbdo || ((master.memberNo || master.member_no) !== 1001)))
                     ? (master.memberNo != null ? master.memberNo : master.member_no)
                     : (isAbdo ? 1001 : null);
-  const finalPhone = cleanPh || (master && master.phone && (isAbdo || !master.phone.includes("928476784")) ? master.phone : "") || (isAbdo ? "218928476784" : "");
+  const dbMasterPhone = (master && master.phone && (isAbdo || !String(master.phone).includes("928476784"))) ? normalizePhone(master.phone) : "";
+  const activeDbPhone = (activePhoneRow && activePhoneRow.phone && (isAbdo || !String(activePhoneRow.phone).includes("928476784"))) ? normalizePhone(activePhoneRow.phone) : "";
+  const finalPhone = isAbdo ? "218928476784" : (dbMasterPhone || activeDbPhone || cleanPh || "");
   const finalStoreId = (master && (master.storeId || master.store_id)) || null;
   const finalAvatar = (master && master.avatar && (!isAbdoMedia(master.avatar) || isAbdo)) ? master.avatar : (isAbdo ? "https://i.ibb.co/JwP60ttQ/photo.jpg" : null);
   const finalCover = (master && master.cover && (!isAbdoMedia(master.cover) || isAbdo)) ? master.cover : (isAbdo ? "https://i.ibb.co/tP2Br3hW/photo.jpg" : null);
@@ -732,6 +774,7 @@ window.resolveAndSyncUserProfile = async function(user){
       const aliasProfileRow = {
         id: user.uid,
         name: finalName,
+        phone: null,
         store_id: finalStoreId,
         avatar: finalAvatar,
         email: (finalEmail && !finalEmail.startsWith("wa_")) ? finalEmail : null,
@@ -741,10 +784,11 @@ window.resolveAndSyncUserProfile = async function(user){
     }
 
     if(finalPhone && isVerified){
+      const realEmailVal = (finalEmail && !finalEmail.startsWith("wa_") && !finalEmail.endsWith("@tasawuq.ly") && !finalEmail.endsWith("@tasawuqnow.com")) ? finalEmail.toLowerCase().trim() : "";
       sb.from("phones").upsert({
         phone: finalPhone,
         uid: masterUid,
-        email: (finalEmail && !finalEmail.startsWith("wa_")) ? finalEmail : (user.email || ""),
+        email: realEmailVal || ("wa_" + finalPhone + "@tasawuq.ly"),
         local_phone: (typeof formatCallPhone === 'function' ? formatCallPhone(finalPhone) : finalPhone),
         linked_at: Date.now()
       }, { onConflict: "phone" }).catch(()=>{});
@@ -3328,6 +3372,59 @@ window.onPriceTypeChange=()=>{
 
 };
 
+function syncStoreFormPhoneLockState(prefix, isRest) {
+  const me = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
+  const prof = (typeof myProfile !== 'undefined') ? myProfile : null;
+  const isAdminUser = (typeof isAdmin !== 'undefined' && isAdmin) || (typeof window.isUserAdmin === 'function' && window.isUserAdmin(me, prof));
+  const verifiedLocal = (prof && prof.phone && typeof formatCallPhone === 'function')
+    ? formatCallPhone(prof.phone)
+    : ((prof && prof.phone) || "");
+
+  const phoneEl = document.getElementById(prefix === "edit" ? "editStorePhone" : "storePhone");
+  const callEl = document.getElementById(prefix === "edit" ? "editStoreCallPhone" : "storeCallPhone");
+  const pHelp = document.getElementById(prefix === "edit" ? "editStorePhoneHelp" : "storePhoneHelp");
+  const cHelp = document.getElementById(prefix === "edit" ? "editStoreCallPhoneHelp" : "storeCallPhoneHelp");
+  const chBtn = document.getElementById(prefix === "edit" ? "editStoreChangePhoneBtn" : "storeChangePhoneBtn");
+
+  if (isAdminUser) {
+    if (phoneEl) {
+      phoneEl.removeAttribute("readonly");
+      phoneEl.style.background = "";
+    }
+    if (callEl) {
+      callEl.removeAttribute("readonly");
+      callEl.style.background = "";
+    }
+    if (chBtn) chBtn.style.display = "none";
+    if (cHelp) cHelp.textContent = isRest ? "💡 طلب الوجبات في المطاعم يكون عبر الاتصال الهاتفي المباشر" : "";
+    if (pHelp) {
+      pHelp.textContent = isRest
+        ? "👑 وضع الأدمن: رقم الاتصال الرئيسي للمطعم (يمكنك ترك الإيصالات في الخانة المخصصة أدناه)"
+        : "👑 وضع الأدمن: يمكنك تعيين رقم هاتف المتجر مباشرة";
+    }
+    return;
+  }
+
+  // للمستخدم العادي: الرقم الرئيسي للمتجر/المطعم مقفل على رقم الحساب الموثق عبر واتساب (OTP)
+  if (phoneEl) {
+    if (verifiedLocal) phoneEl.value = verifiedLocal;
+    phoneEl.setAttribute("readonly", "readonly");
+    phoneEl.style.background = "var(--bg)";
+  }
+  if (callEl) {
+    if (verifiedLocal) callEl.value = verifiedLocal;
+    callEl.setAttribute("readonly", "readonly");
+    callEl.style.background = "var(--bg)";
+  }
+  if (chBtn) chBtn.style.display = "inline-flex";
+  if (cHelp) cHelp.textContent = "🔒 رقم الاتصال لطلب الأوردر مربوط برقم حسابك الموثق عبر واتساب (OTP).";
+  if (pHelp) {
+    pHelp.textContent = isRest
+      ? "🔒 رقم المطعم الموثق عبر واتساب (OTP). لتعديل رقم استلام الإيصالات المصرفية فقط استخدم الخانة بالأسفل."
+      : "🔒 رقم المتجر مربوط برقم حسابك الموثق عبر واتساب (OTP). لتغييره يجب توثيق رقم جديد بـ OTP.";
+  }
+}
+
 window.toggleReceiptPhoneField=()=>{
 
   const cat=document.getElementById("storeCategory")?.value;
@@ -3336,23 +3433,21 @@ window.toggleReceiptPhoneField=()=>{
 
   const rField=document.getElementById("storeReceiptPhoneField");
 
-  if(rField)rField.style.display="none";
+  if(rField)rField.style.display=isRest?"block":"none";
 
   const cField=document.getElementById("storeCallPhoneField");
 
-  if(cField)cField.style.display=isRest?"block":"none";
+  if(cField)cField.style.display="none";
 
   const pLbl=document.getElementById("storePhoneLabel");
 
-  if(pLbl)pLbl.textContent=isRest?"🧾 رقم واتساب (لاستلام واصل التحويل المصرفي فقط)":"📱 رقم الهاتف والواتساب (الاتصال والواتساب واحد)";
-
-  const pHelp=document.getElementById("storePhoneHelp");
-
-  if(pHelp)pHelp.textContent=isRest?"💡 طلب الأوردر يكون بالاتصال الهاتفي فقط. هذا الرقم مخصص لإرسال واصل التحويل إذا رغب الزبون بالدفع عبر تحويل مصرفي.":"💡 في المتاجر والشركات، رقم الواتساب والاتصال موحّد";
+  if(pLbl)pLbl.textContent=isRest?"📞 رقم المطعم الموثق للاتصال والطلبات (OTP)":"📱 رقم الهاتف والواتساب الموثق (OTP)";
 
   const nLbl=document.getElementById("storeNameLabel");
 
   if(nLbl)nLbl.textContent=isRest?"اسم المطعم":"اسم المتجر / الشركة";
+
+  syncStoreFormPhoneLockState("create", isRest);
 
 };
 
@@ -3364,19 +3459,17 @@ window.toggleEditReceiptPhoneField=()=>{
 
   const rField=document.getElementById("editStoreReceiptPhoneField");
 
-  if(rField)rField.style.display="none";
+  if(rField)rField.style.display=isRest?"block":"none";
 
   const cField=document.getElementById("editStoreCallPhoneField");
 
-  if(cField)cField.style.display=isRest?"block":"none";
+  if(cField)cField.style.display="none";
 
   const pLbl=document.getElementById("editStorePhoneLabel");
 
-  if(pLbl)pLbl.textContent=isRest?"🧾 رقم واتساب (لاستلام واصل التحويل المصرفي فقط)":"📱 رقم الهاتف والواتساب (الاتصال والواتساب واحد)";
+  if(pLbl)pLbl.textContent=isRest?"📞 رقم المطعم الموثق للاتصال والطلبات (OTP)":"📱 رقم الهاتف والواتساب الموثق (OTP)";
 
-  const pHelp=document.getElementById("editStorePhoneHelp");
-
-  if(pHelp)pHelp.textContent=isRest?"💡 طلب الأوردر يكون بالاتصال الهاتفي فقط. هذا الرقم مخصص لإرسال واصل التحويل في حال الدفع المصرفي.":"💡 في المتاجر والشركات، رقم الواتساب والاتصال موحّد";
+  syncStoreFormPhoneLockState("edit", isRest);
 
 };
 
@@ -8161,7 +8254,7 @@ const contactBtn=(p.phone && !isSold)
 
   ? (isRestaurantPost
 
-      ? `<a href="tel:${formatCallPhone(p.phone)}" class="callBtn" style="background:var(--call);text-decoration:none;display:inline-flex;align-items:center;justify-content:center" onclick="event.stopPropagation();incrementWhatsappClick('${escapeHtml(p.id)}','post')">📞 اتصل</a>`
+      ? `<a href="tel:${formatCallPhone(p.phone)}" class="callBtn" style="background:var(--call);text-decoration:none;display:inline-flex;align-items:center;justify-content:center" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(p.phone)}','${escapeHtml(p.id)}','post')">📞 اتصل</a>`
 
       : `<button class="waBtn" onclick="event.stopPropagation();contactSeller('${escapeHtml(p.id)}')">واتساب</button>
 
@@ -8351,7 +8444,7 @@ window.openPost = async (id, skipHistory) => {
 
     const contactBtn = (p.phone && !isSold)
       ? (isRestaurantPost
-          ? `${postCallPhone ? `<a href="tel:${formatCallPhone(postCallPhone)}" class="btnMain" style="background:var(--call);margin-bottom:8px;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:13px" onclick="event.stopPropagation();incrementWhatsappClick('${escapeHtml(p.id)}','post')">📞 اتصال هاتفي لطلب الأوردر (${formatCallPhone(postCallPhone)})</a>` : ''}
+          ? `${postCallPhone ? `<a href="tel:${formatCallPhone(postCallPhone)}" class="btnMain" style="background:var(--call);margin-bottom:8px;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:13px" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(postCallPhone)}','${escapeHtml(p.id)}','post')">📞 اتصال هاتفي لطلب الأوردر (${formatCallPhone(postCallPhone)})</a>` : ''}
              ${receiptWaPhone ? `<button class="btnGhost receiptWaBtn" style="width:100%;font-size:12px;color:#0369a1;background:#f0f9ff;border:1px dashed #0ea5e9;padding:9px;border-radius:10px;margin-bottom:8px;cursor:pointer;font-weight:700" onclick="event.stopPropagation();sendReceiptToSeller('${escapeHtml(receiptWaPhone)}','${escapeHtml(p.storeName||'المطعم')}')">🧾 دفع مصرفي؟ إرسال واصل التحويل عبر واتساب</button>` : ''}`
           : `<div style="display:flex;gap:8px;margin-bottom:8px">
                <button class="btnMain" style="flex:1;background:var(--wa);margin-bottom:0;display:flex;align-items:center;justify-content:center;gap:6px" onclick="event.stopPropagation();contactSeller('${escapeHtml(p.id)}')">💬 تواصل عبر واتساب</button>
@@ -8527,6 +8620,8 @@ const saveBtn=document.getElementById("saveBtn");
 
 const wasEditing=!!editingPostId;
 
+const isAdminPostEditor = (typeof isAdmin !== 'undefined' && isAdmin) || (typeof window.isUserAdmin === 'function' && window.isUserAdmin(auth.currentUser, myProfile));
+
 const userPhone=(myProfile&&myProfile.phone)||"";
 
 const isStorePostFlag=!!window._isStorePost;
@@ -8535,9 +8630,23 @@ const storeForPhone=isStorePostFlag && _tempStoreData ? _tempStoreData : myStore
 
 const rawFormPhone = (document.getElementById("phone")?.value || "").trim();
 
-const storePhoneVal = (isStorePostFlag && storeForPhone && (storeForPhone.phone || storeForPhone.callPhone)) ? (storeForPhone.phone || storeForPhone.callPhone) : "";
+const storePhoneVal = (isStorePostFlag && storeForPhone && (storeForPhone.callPhone || storeForPhone.phone)) ? (storeForPhone.callPhone || storeForPhone.phone) : "";
 
-let phoneToUse = rawFormPhone || storePhoneVal || userPhone;
+let phoneToUse = "";
+if (isAdminPostEditor) {
+  phoneToUse = rawFormPhone || storePhoneVal || userPhone;
+} else {
+  const isVerifiedUser = (typeof window.isUserPhoneVerified === 'function')
+    ? window.isUserPhoneVerified(auth.currentUser, myProfile)
+    : !!(myProfile && (myProfile.phone_verified || myProfile.whatsapp_verified || userPhone));
+  const verifiedAccPhone = userPhone ? normalizePhone(userPhone) : "";
+  if (!isVerifiedUser || !verifiedAccPhone || verifiedAccPhone.length < 8) {
+    showToast("🔒 يجب توثيق رقم هاتفك عبر واتساب (OTP) أولاً قبل نشر أو تعديل الإعلان", "warn", 4500);
+    if (typeof openPhoneVerificationModal === 'function') openPhoneVerificationModal("", false);
+    return;
+  }
+  phoneToUse = isStorePostFlag ? (storePhoneVal || verifiedAccPhone) : verifiedAccPhone;
+}
 
 if(!phoneToUse || phoneToUse.includes("لم تسجل")){
 
@@ -8549,23 +8658,13 @@ if(!phoneToUse || phoneToUse.includes("لم تسجل")){
 
 const pVal = validatePhone(phoneToUse);
 
-const phone = pVal.ok ? pVal.value : phoneToUse.replace(/[^0-9+]/g, "");
+const phone = pVal.ok ? pVal.value : normalizePhone(phoneToUse.replace(/[^0-9+]/g, ""));
 
 if(!phone || phone.length < 8){
 
   showToast("❌ رقم الهاتف غير صحيح. الرجاء إدخال رقم هاتف صالح مثل 09XXXXXXXX", "warn");
 
   return;
-
-}
-
-if(auth.currentUser && (!myProfile || !myProfile.phone)){
-
-  setDoc(doc(db, "profiles", auth.currentUser.uid), { phone }, { merge: true }).catch(()=>{});
-
-  if(!myProfile) myProfile = {};
-
-  myProfile.phone = phone;
 
 }
 
@@ -8697,22 +8796,19 @@ if (_postSelectedVideoFile) {
 
 if(wasEditing){
   const isEditingStoreItem = !!(oldPost && (oldPost.storeId || oldPost.store_id));
+  let adminAssignedOwner = null;
 
-  // إذا قام الأدمن بتعيين رقم هاتف على إعلان شخصي، يتم ربط الإعلان بصاحب الرقم الجديد فوراً
-  if (isAdmin && !isEditingStoreItem && phone) {
-    try {
-      const cleanTargetPhone = phone.replace(/[^0-9]/g, "");
-      if (cleanTargetPhone.length >= 8) {
-        const last8 = cleanTargetPhone.slice(-8);
-        const matchedPost = allPosts.find(p => p.phone && String(p.phone).replace(/[^0-9]/g, "").endsWith(last8) && p.uid && !p.uid.includes("admin") && p.uid !== "zoSxkP0PGPWx37J6GMQiOjVgiMC3");
-        if (matchedPost && matchedPost.uid) {
-          upd.uid = matchedPost.uid;
-          if (matchedPost.sellerName) upd.sellerName = matchedPost.sellerName;
-          if (matchedPost.sellerMemberNo) upd.sellerMemberNo = matchedPost.sellerMemberNo;
-          if (matchedPost.sellerUsername) upd.sellerUsername = matchedPost.sellerUsername;
-        }
-      }
-    } catch(e){}
+  // إذا قام الأدمن بتعيين رقم هاتف على إعلان شخصي، يتم ربط الإعلان بصاحب الرقم (إن كان مسجلاً) أو تعليقه ليرتبط به فور التسجيل
+  if (isAdminPostEditor && !isEditingStoreItem && phone) {
+    const cleanTargetPhone = normalizePhone(phone);
+    const myAdminNormPhone = userPhone ? normalizePhone(userPhone) : "";
+    const isMyOwnAdminPhone = (cleanTargetPhone && myAdminNormPhone && cleanTargetPhone === myAdminNormPhone) ||
+      (typeof ADMIN_PHONES !== 'undefined' && ADMIN_PHONES.some(ap => cleanTargetPhone.endsWith(ap.slice(-8))));
+    if (!isMyOwnAdminPhone && typeof window.resolveTargetPostOwnerByPhone === 'function') {
+      try {
+        adminAssignedOwner = await window.resolveTargetPostOwnerByPhone(cleanTargetPhone);
+      } catch(e){}
+    }
   }
   const STORE_PRODUCT_DURATION_MS = 3650 * 24 * 60 * 60 * 1000;
   const existingExpires = isEditingStoreItem
@@ -8736,7 +8832,7 @@ if(wasEditing){
     subCategory,
     specs,
     keywords: postKeywords,
-    status: "pending",
+    status: isAdminPostEditor ? "approved" : "pending",
     rejectReason: null,
     wasEdited: true,
     originalData: { ...existingOrigData, specs },
@@ -8779,9 +8875,16 @@ if(wasEditing){
   } catch(e){}
 
   if (oldPost && !oldPost.storeId) {
-    upd.sellerName = sellerName;
-    upd.sellerMemberNo = sellerMemberNo;
-    upd.sellerUsername = sellerUsername;
+    if (adminAssignedOwner) {
+      upd.uid = adminAssignedOwner.uid;
+      upd.sellerName = adminAssignedOwner.name;
+      upd.sellerMemberNo = adminAssignedOwner.memberNo;
+      upd.sellerUsername = adminAssignedOwner.username;
+    } else {
+      upd.sellerName = sellerName;
+      upd.sellerMemberNo = sellerMemberNo;
+      upd.sellerUsername = sellerUsername;
+    }
   }
 
   await updateDoc(doc(db, "posts", editingPostId), upd);
@@ -8854,15 +8957,38 @@ else{
 
   else{
 
-    base.uid=auth.currentUser.uid;
+    let targetPostUid = auth.currentUser.uid;
+    let targetSellerName = sellerName;
+    let targetSellerMemberNo = sellerMemberNo;
+    let targetSellerUsername = sellerUsername;
 
-    base.sellerName=sellerName;
+    if(isAdminPostEditor && phone){
+      const cleanTargetPhone = normalizePhone(phone);
+      const myAdminNormPhone = userPhone ? normalizePhone(userPhone) : "";
+      const isMyOwnAdminPhone = (cleanTargetPhone && myAdminNormPhone && cleanTargetPhone === myAdminNormPhone) ||
+        (typeof ADMIN_PHONES !== 'undefined' && ADMIN_PHONES.some(ap => cleanTargetPhone.endsWith(ap.slice(-8))));
+      if(!isMyOwnAdminPhone && typeof window.resolveTargetPostOwnerByPhone === 'function'){
+        try {
+          const resolvedOwner = await window.resolveTargetPostOwnerByPhone(cleanTargetPhone);
+          if(resolvedOwner && resolvedOwner.uid){
+            targetPostUid = resolvedOwner.uid;
+            targetSellerName = resolvedOwner.name;
+            targetSellerMemberNo = resolvedOwner.memberNo;
+            targetSellerUsername = resolvedOwner.username;
+          }
+        } catch(e){}
+      }
+    }
 
-    base.sellerMemberNo=sellerMemberNo;
+    base.uid=targetPostUid;
 
-    base.sellerUsername=sellerUsername;
+    base.sellerName=targetSellerName;
 
-    if(isAdmin){
+    base.sellerMemberNo=targetSellerMemberNo;
+
+    base.sellerUsername=targetSellerUsername;
+
+    if(isAdminPostEditor){
 
       base.status="approved";
 
@@ -8892,13 +9018,15 @@ else{
   if (typeof buildReelsPlaylist === 'function') buildReelsPlaylist();
   if (typeof syncActiveStoriesFromSupabase === 'function') syncActiveStoriesFromSupabase();
 
-  const successMsg = isAdmin ? 
-    (isStore ? "✅ تم نشر المنتج بالمتجر بنجاح" : (finalVideoUrl ? "🎬 تم نشر الفيديو بنجاح في الستوري والريلز!" : "✅ تم نشر إعلانك بنجاح")) :
+  const successMsg = isAdminPostEditor ? 
+    (isStore ? "✅ تم نشر المنتج بالمتجر بنجاح" : (finalVideoUrl ? "🎬 تم نشر الفيديو بنجاح في الستوري والريلز!" : "✅ تم نشر الإعلان بنجاح وربطه بصاحب الرقم")) :
     (isStore ? "✅ تم إرسال المنتج للمتجر — سيظهر بعد موافقة الإدارة" : (finalVideoUrl ? "🎬 تم إرسال الفيديو — سيظهر بعد موافقة الإدارة" : "✅ تم إرسال إعلانك — سيظهر بعد موافقة الإدارة"));
 
   showToast(successMsg, "success", 4000);
 
-  addPoints(auth.currentUser.uid, 10, '📝 نشر إعلان جديد', 'post_create');
+  if (base.uid && !String(base.uid).startsWith("pending_phone_") && !String(base.uid).startsWith("admin_client_")) {
+    addPoints(base.uid, 10, '📝 نشر إعلان جديد', 'post_create');
+  }
 
   if(isStore && window._currentStoreId){
 
@@ -9879,6 +10007,58 @@ window.submitNotification=async()=>{
 
 function canHaveCart(post){if(!post)return false;if(!post.storeId)return false;if(post.category==="سيارات ومركبات")return false;if(post.category==="دراجات نارية")return false;return CART_ALLOWED_CATEGORIES.includes(post.category);}
 
+window.ensureRestaurantOrderOtpVerified = function(setCartPending = true){
+  const me = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
+  const prof = (typeof myProfile !== 'undefined') ? myProfile : null;
+  if(!me){
+    if(setCartPending) pendingAction = "cart";
+    showToast("🔒 للطلب من المطعم يجب تسجيل الدخول وتوثيق حسابك برقم هاتف عبر واتساب (OTP)", "warn", 4500);
+    if(typeof closeOverlayDirect === 'function') closeOverlayDirect();
+    if(typeof authOverlay !== 'undefined' && authOverlay) authOverlay.classList.remove("hidden");
+    return null;
+  }
+
+  const isVerified = (typeof window.isUserPhoneVerified === 'function')
+    ? window.isUserPhoneVerified(me, prof)
+    : !!(prof && (prof.phone_verified || prof.whatsapp_verified || prof.phone));
+  const rawPh = (prof && (prof.phone || prof.local_phone || prof.localPhone)) || me.phoneNumber || "";
+  const normPh = (typeof normalizePhone === 'function') ? normalizePhone(rawPh) : String(rawPh).replace(/[^0-9]/g, "");
+
+  if(!isVerified || !normPh || normPh.length < 8){
+    showToast("🛡️ يجب توثيق رقم هاتفك عبر واتساب (OTP) أولاً قبل الطلب من المطعم", "warn", 4500);
+    if(typeof openPhoneVerificationModal === 'function') openPhoneVerificationModal("", false);
+    return null;
+  }
+
+  const localPh = (typeof formatCallPhone === 'function') ? formatCallPhone(normPh) : normPh;
+  return {
+    ok: true,
+    me,
+    verifiedPhone: normPh,
+    verifiedLocalPhone: localPh,
+    name: (prof && prof.name && prof.name !== "مستخدم") ? prof.name : (me.displayName || "")
+  };
+};
+
+window.handleRestaurantCallOrder = function(event, phoneRaw, targetId, targetType = 'store'){
+  if(event){
+    event.preventDefault();
+    event.stopPropagation();
+  }
+  const authCheck = window.ensureRestaurantOrderOtpVerified(false);
+  if(!authCheck) return false;
+  const clean = (typeof normalizePhone === 'function') ? normalizePhone(phoneRaw) : String(phoneRaw || "").replace(/[^0-9]/g, "");
+  if(!clean || clean === "218"){
+    showToast("⚠️ رقم الهاتف غير متوفر", "warn");
+    return false;
+  }
+  if(targetId && typeof incrementWhatsappClick === 'function'){
+    try { incrementWhatsappClick(targetId, targetType); } catch(e){}
+  }
+  window.location.href = `tel:${formatCallPhone(clean)}`;
+  return false;
+};
+
 window.openCart=(skipHistory)=>{
 
   const fab=document.getElementById("cartFAB");
@@ -9969,13 +10149,45 @@ function renderCartUI(){
 
     if(restOptionsBox)restOptionsBox.style.display="block";
 
+    const meCart = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
+    const isCartUserVerified = !!meCart && (
+      (typeof window.isUserPhoneVerified === 'function')
+        ? window.isUserPhoneVerified(meCart, myProfile)
+        : !!(myProfile && (myProfile.phone_verified || myProfile.whatsapp_verified || myProfile.phone))
+    );
+    const verifiedCartPhone = (isCartUserVerified && myProfile && myProfile.phone) ? normalizePhone(myProfile.phone) : "";
+
     const nameInput=document.getElementById("restCustName");
 
-    if(nameInput && !nameInput.value){nameInput.value=(myProfile&&myProfile.name)||auth.currentUser?.displayName||"";}
+    if(nameInput && !nameInput.value){nameInput.value=(myProfile&&myProfile.name)||meCart?.displayName||"";}
 
     const phoneInput=document.getElementById("restCustPhone");
 
-    if(phoneInput && !phoneInput.value){phoneInput.value=(myProfile&&myProfile.phone)?formatCallPhone(myProfile.phone):"";}
+    if(phoneInput){
+      phoneInput.setAttribute("readonly", "readonly");
+      phoneInput.style.background = "var(--bg)";
+      phoneInput.value = verifiedCartPhone ? formatCallPhone(verifiedCartPhone) : "";
+    }
+
+    const authBox=document.getElementById("restCustAuthBox");
+    if(authBox){
+      if(!meCart){
+        authBox.style.background = "#fef2f2";
+        authBox.style.border = "1px solid #fecaca";
+        authBox.style.color = "#b91c1c";
+        authBox.innerHTML = `<div>🔒 للطلب من المطعم يجب تسجيل الدخول وتوثيق حسابك عبر واتساب (OTP) أولاً.</div><button type="button" onclick="pendingAction='cart';if(typeof closeOverlayDirect==='function')closeOverlayDirect();if(typeof authOverlay!=='undefined'&&authOverlay)authOverlay.classList.remove('hidden');" style="margin-top:6px;padding:6px 12px;border-radius:8px;border:none;background:#dc2626;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit">📲 تسجيل الدخول / إنشاء حساب بـ OTP</button>`;
+      } else if(!isCartUserVerified || !verifiedCartPhone || verifiedCartPhone.length < 8){
+        authBox.style.background = "#fffbeb";
+        authBox.style.border = "1px solid #fde68a";
+        authBox.style.color = "#92400e";
+        authBox.innerHTML = `<div>🛡️ حسابك مسجل ولكن يجب توثيق رقم هاتفك عبر واتساب (OTP) قبل إرسال الطلبية للمطعم.</div><button type="button" onclick="if(typeof openPhoneVerificationModal==='function')openPhoneVerificationModal('', false);" style="margin-top:6px;padding:6px 12px;border-radius:8px;border:none;background:#d97706;color:#fff;font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit">💬 توثيق رقمي الآن (OTP)</button>`;
+      } else {
+        authBox.style.background = "#ecfdf5";
+        authBox.style.border = "1px solid #a7f3d0";
+        authBox.style.color = "#047857";
+        authBox.innerHTML = `✅ رقم حسابك الموثّق عبر واتساب (OTP): <b dir="ltr">${escapeHtml(formatCallPhone(verifiedCartPhone))}</b>`;
+      }
+    }
 
     if(sendRestBtn)sendRestBtn.classList.remove("hidden");
 
@@ -10119,6 +10331,11 @@ window.sendCartToWhats=()=>{
 
   if(isRestaurant){
 
+    const authCheck = (typeof window.ensureRestaurantOrderOtpVerified === 'function')
+      ? window.ensureRestaurantOrderOtpVerified(true)
+      : { me: auth.currentUser };
+    if(!authCheck) return;
+
     let lines=cart.items.map((item,i)=>{const qty=item.qty||1;const sub=(item.price||0)*qty;return `${i+1}. ${item.title} × ${qty} = ${formatPrice(sub)} د.ل`;}).join("\n");
 
     alert(`📞 اتصل بالمطعم واطلب:\n\n${lines}\n\n━━━━━━━━━━━━━\n💰 المجموع: ${formatPrice(total)} د.ل\n📦 ${cnt} قطعة\n\nسيتم فتح الاتصال الآن...`);
@@ -10144,6 +10361,11 @@ window.sendCartToWhats=()=>{
 window.sendCartToCall=()=>{
 
   if(cart.items.length===0){showToast("السلة فاضية!","warn");return;}
+
+  const authCheck = (typeof window.ensureRestaurantOrderOtpVerified === 'function')
+    ? window.ensureRestaurantOrderOtpVerified(true)
+    : { me: auth.currentUser };
+  if(!authCheck) return;
 
   if(!cart.storePhone){showToast("⚠️ لا يوجد رقم هاتف للمطعم","warn");return;}
 
@@ -10302,13 +10524,22 @@ window.submitRestaurantDirectOrder=async()=>{
 
   if(cart.items.length===0){showToast("السلة فاضية!","warn");return;}
 
+  // 🔒 إلزام التسجيل وتوثيق رقم الهاتف عبر واتساب (OTP) قبل أي طلب من المطعم (كاش أو محفظة)
+  const authCheck = (typeof window.ensureRestaurantOrderOtpVerified === 'function')
+    ? window.ensureRestaurantOrderOtpVerified(true)
+    : null;
+  if(!authCheck) return;
+
   // 🛡️ إعادة مطابقة الأسعار والكميات مع قاعدة البيانات لمنع أي تلاعب محلي
   sanitizeCartItems();
   saveCart();
 
-  const custName=(document.getElementById("restCustName")?.value||"").trim();
+  const custName=((document.getElementById("restCustName")?.value||"").trim() || authCheck.name || "زبون");
 
-  const custPhone=(document.getElementById("restCustPhone")?.value||"").trim();
+  const custPhone = authCheck.verifiedLocalPhone;
+
+  const phoneInpEl = document.getElementById("restCustPhone");
+  if(phoneInpEl) phoneInpEl.value = custPhone;
 
   const deliveryType=document.querySelector('input[name="restDeliveryType"]:checked')?.value||"pickup";
 
@@ -10320,7 +10551,7 @@ window.submitRestaurantDirectOrder=async()=>{
 
   if(!custName){showToast("⚠️ يرجى كتابة اسمك الكريم","warn");return;}
 
-  if(!custPhone || custPhone.replace(/[^0-9]/g,"").length < 9){showToast("⚠️ يرجى كتابة رقم هاتف صحيح للتواصل","warn");return;}
+  if(!custPhone || custPhone.replace(/[^0-9]/g,"").length < 8){showToast("🛡️ يجب توثيق رقم هاتف صحيح عبر واتساب (OTP) أولاً","warn");return;}
 
   if(deliveryType==="delivery" && !address){showToast("⚠️ يرجى كتابة عنوان التوصيل والحي","warn");return;}
 
@@ -10346,7 +10577,7 @@ window.submitRestaurantDirectOrder=async()=>{
       storeId: cart.storeId,
       storeName: cart.storeName || (store?.name || "المطعم"),
       storePhone: cart.storePhone || store?.callPhone || store?.phone || "",
-      customerUid: auth.currentUser ? auth.currentUser.uid : ("guest_" + Date.now()),
+      customerUid: authCheck.me.uid,
       customerName: custName,
       customerPhone: custPhone,
       deliveryType: deliveryType,
@@ -13171,7 +13402,7 @@ function renderRestaurantStructureCard(s, backTo='home'){
 
   const restCallNumber=s.callPhone||s.phone;
 
-  const callBtn=restCallNumber?`<a href="tel:${formatCallPhone(restCallNumber)}" class="rscCallBtn" onclick="event.stopPropagation();incrementWhatsappClick('${escapeHtml(s.id)}','store')">📞 اتصال هاتفي للطلب</a>`:"";
+  const callBtn=restCallNumber?`<a href="tel:${formatCallPhone(restCallNumber)}" class="rscCallBtn" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(restCallNumber)}','${escapeHtml(s.id)}','store')">📞 اتصال هاتفي للطلب</a>`:"";
 
   return `
 
@@ -13549,7 +13780,7 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
 
       ? (isRestaurant
 
-          ? `${storeCallNumber ? `<a href="tel:${formatCallPhone(storeCallNumber)}" class="btnMain" style="background:var(--call);margin-bottom:8px;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:13px" onclick="event.stopPropagation();incrementWhatsappClick('${escapeHtml(store.id)}','store')">📞 اتصال هاتفي لطلب الأوردر (${escapeHtml(storeCallNumber)})</a>` : ''}
+          ? `${storeCallNumber ? `<a href="tel:${formatCallPhone(storeCallNumber)}" class="btnMain" style="background:var(--call);margin-bottom:8px;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:13px" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(storeCallNumber)}','${escapeHtml(store.id)}','store')">📞 اتصال هاتفي لطلب الأوردر (${escapeHtml(storeCallNumber)})</a>` : ''}
 
              ${receiptWaNumber ? `<button class="btnGhost receiptWaBtn" style="width:100%;font-size:12px;color:#0369a1;background:#f0f9ff;border:1px dashed #0ea5e9;padding:9px;border-radius:10px;margin-bottom:8px;cursor:pointer;font-weight:700" onclick="event.stopPropagation();sendReceiptToSeller('${escapeHtml(receiptWaNumber)}','${escapeHtml(store.name||'المطعم')}')">🧾 دفع مصرفي؟ إرسال واصل التحويل عبر واتساب</button>` : ''}`
 
@@ -13737,7 +13968,7 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
           <!-- الصف الأول: أزرار التواصل المباشر والطلب والحساب المصرفي والمشاركة -->
           <div class="storeActionRowPrimary" style="margin-top:10px">
             ${storeCallNumber ? `
-              <a href="tel:${formatCallPhone(storeCallNumber)}" class="storeActionBtn btnCall" onclick="incrementWhatsappClick('${escapeHtml(store.id)}','store')">
+              <a href="tel:${formatCallPhone(storeCallNumber)}" class="storeActionBtn btnCall" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(storeCallNumber)}','${escapeHtml(store.id)}','store')">
                 <span>📞</span>
                 <span>اتصال للطلب</span>
               </a>
@@ -14612,11 +14843,13 @@ window.openEditStore=(storeId)=>{
 
   document.getElementById("editStoreDescription").value=store.description||"";
 
+  const isAdminEditStore = (typeof isAdmin !== "undefined" && isAdmin) || (typeof window.isUserAdmin === "function" && window.isUserAdmin(me, myProfile));
+
   const _erp=document.getElementById("editStoreReceiptPhone");if(_erp)_erp.value=store.receiptPhone||"";
 
-  const _ecp=document.getElementById("editStoreCallPhone");if(_ecp)_ecp.value=store.callPhone||store.phone||"";
+  const _ecp=document.getElementById("editStoreCallPhone");if(_ecp)_ecp.value=(!isAdminEditStore && myProfile && myProfile.phone)?formatCallPhone(myProfile.phone):(store.callPhone||store.phone||"");
 
-  const _ep=document.getElementById("editStorePhone");if(_ep)_ep.value=store.phone||"";
+  const _ep=document.getElementById("editStorePhone");if(_ep)_ep.value=(!isAdminEditStore && myProfile && myProfile.phone)?formatCallPhone(myProfile.phone):(store.phone||"");
 
   const _eoe=document.getElementById("editStoreOwnerEmail");if(_eoe)_eoe.value=store.ownerEmail||"";
 
@@ -14780,13 +15013,32 @@ window.saveStoreEdits=async()=>{
 
   try{
 
-    const newPhone=(document.getElementById("editStorePhone")?.value||"").trim();
+    const isAdminStoreEditor=(typeof isAdmin !== "undefined" && isAdmin) || (typeof window.isUserAdmin === "function" && window.isUserAdmin(me, myProfile));
+
+    const newPhoneRaw=(document.getElementById("editStorePhone")?.value||"").trim();
 
     const newCallPhone=(document.getElementById("editStoreCallPhone")?.value||"").trim();
 
     const newOwnerEmail=(document.getElementById("editStoreOwnerEmail")?.value||"").trim();
 
-    const finalCallPhone = isRestaurantCategory(newCategory) ? (newCallPhone || newPhone || store.callPhone || store.phone) : (newPhone || store.phone);
+    let safeStorePhone = store.phone || "";
+    let finalCallPhone = store.callPhone || store.phone || "";
+
+    if(isAdminStoreEditor){
+      const pValAdmin = newPhoneRaw ? validatePhone(newPhoneRaw) : { ok: false };
+      if(newPhoneRaw) safeStorePhone = pValAdmin.ok ? pValAdmin.value : newPhoneRaw;
+      finalCallPhone = isRestaurantCategory(newCategory) ? (newCallPhone || safeStorePhone) : safeStorePhone;
+    } else {
+      const verifiedAccRaw = (myProfile && myProfile.phone) || store.phone || "";
+      const vAcc = verifiedAccRaw ? validatePhone(verifiedAccRaw) : { ok: false };
+      if(!vAcc.ok){
+        showToast("🔒 يجب توثيق رقم هاتفك عبر واتساب (OTP) أولاً قبل تعديل المتجر", "warn", 4500);
+        if(typeof openPhoneVerificationModal === 'function') openPhoneVerificationModal("", false);
+        return;
+      }
+      safeStorePhone = vAcc.value;
+      finalCallPhone = vAcc.value;
+    }
 
     const updates={name:newName,category:newCategory,city:newCity,receiptPhone:(isRestaurantCategory(newCategory)?newReceiptPhone:""),description:newDescription,workingHours:{openTime,closeTime,alwaysOpen},helpers:currentStoreHelpers,customCategories:currentStoreCustomCategories,bankInfo:{
 
@@ -14800,7 +15052,7 @@ window.saveStoreEdits=async()=>{
 
     }};
 
-    if(newPhone) updates.phone = newPhone;
+    if(safeStorePhone) updates.phone = safeStorePhone;
 
     updates.callPhone = finalCallPhone;
 
@@ -14865,6 +15117,19 @@ window.startOpenStore=async(asAdminClient)=>{
 
   const isCreatingAsAdmin = isAdminUser && (asAdminClient || myStore);
 
+  const userPhone=(myProfile&&myProfile.phone)||"";
+
+  if(!isAdminUser){
+    const isVerified = (typeof window.isUserPhoneVerified === 'function')
+      ? window.isUserPhoneVerified(auth.currentUser, myProfile)
+      : !!(myProfile && (myProfile.phone_verified || myProfile.whatsapp_verified || userPhone));
+    if(!isVerified || !userPhone){
+      showToast("🔒 يرجى توثيق رقم هاتفك عبر واتساب (OTP) أولاً قبل فتح متجر أو مطعم", "warn", 4500);
+      if(typeof openPhoneVerificationModal === 'function') openPhoneVerificationModal("", false);
+      return;
+    }
+  }
+
   // إذا كان المستخدم يملك متجراً معتمداً بالفعل، نتيح له إما التوجه لمتجره أو متابعة فتح متجر/فرع جديد
   if(myStore && myStore.id && myStore.status === "approved" && !isCreatingAsAdmin){
     const goToStore = confirm(`لديك متجر معتمد بالفعل باسم "${myStore.name || 'متجري'}".\n\nاضغط "موافق" للدخول إلى صفحة متجرك.\nاضغط "إلغاء" إذا كنت ترغب في تقديم طلب فتح متجر أو فرع جديد.`);
@@ -14873,8 +15138,6 @@ window.startOpenStore=async(asAdminClient)=>{
       return;
     }
   }
-
-  const userPhone=(myProfile&&myProfile.phone)||"";
 
   const myCount=allPosts.filter(p => (typeof window.isPostMine === "function" ? window.isPostMine(p) : p.uid === auth.currentUser.uid) && !p.storeId).length;
 
@@ -14899,8 +15162,6 @@ window.startOpenStore=async(asAdminClient)=>{
   const _scp=document.getElementById("storeCallPhone");if(_scp)_scp.value="";
 
   const _soe=document.getElementById("storeOwnerEmail");if(_soe)_soe.value="";
-
-  toggleReceiptPhoneField();
 
   document.getElementById("storeCity").value="";
 
@@ -14932,6 +15193,8 @@ window.startOpenStore=async(asAdminClient)=>{
 
       phoneInput.removeAttribute("readonly");
 
+      phoneInput.style.background="";
+
       phoneInput.placeholder="مثال: 0923456789";
 
       phoneInput.value="";
@@ -14952,15 +15215,15 @@ window.startOpenStore=async(asAdminClient)=>{
 
     if(phoneInput){
 
-      phoneInput.removeAttribute("readonly");
-
       phoneInput.placeholder="مثال: 0923456789";
 
-      phoneInput.value=userPhone || "";
+      phoneInput.value=userPhone ? formatCallPhone(userPhone) : "";
 
     }
 
   }
+
+  toggleReceiptPhoneField();
 
   document.getElementById("storeDescription").value="";
 
@@ -15018,11 +15281,22 @@ window.submitStore=async()=>{
 
   const userPhone=(myProfile&&myProfile.phone)||"";
 
-  const phone=(inputPhone || userPhone || "").trim();
-
-  if(phone && myProfile && !myProfile.phone){
-    myProfile.phone = phone;
-    try { localStorage.setItem("tasawuq_auth_phone", phone); } catch(e){}
+  let phone = "";
+  if(isAdminUser){
+    const rawTargetStorePhone = (inputPhone || userPhone || "").trim();
+    const pvStore = rawTargetStorePhone ? validatePhone(rawTargetStorePhone) : { ok: false };
+    phone = pvStore.ok ? pvStore.value : rawTargetStorePhone;
+  } else {
+    const isVerifiedUser = (typeof window.isUserPhoneVerified === 'function')
+      ? window.isUserPhoneVerified(auth.currentUser, myProfile)
+      : !!(myProfile && (myProfile.phone_verified || myProfile.whatsapp_verified || userPhone));
+    const verifiedAccPhone = userPhone ? normalizePhone(userPhone) : "";
+    if(!isVerifiedUser || !verifiedAccPhone || verifiedAccPhone.length < 8){
+      showToast("🔒 يجب توثيق رقم هاتفك عبر واتساب (OTP) أولاً قبل فتح متجر أو مطعم", "warn", 4500);
+      if(typeof openPhoneVerificationModal === 'function') openPhoneVerificationModal("", false);
+      return;
+    }
+    phone = verifiedAccPhone;
   }
 
   const receiptPhone=document.getElementById("storeReceiptPhone")?.value.trim()||"";
@@ -15077,15 +15351,35 @@ window.submitStore=async()=>{
 
     };
 
-    const finalCallPhone = isRest ? (callPhone || phone) : phone;
+    const finalCallPhone = isAdminUser ? (isRest ? (callPhone || phone) : phone) : phone;
+
+    let storeOwnerUid = auth.currentUser.uid;
+    let storeOwnerUsername = (myProfile&&myProfile.username)||"";
+    let storeOwnerMemberNo = (myProfile&&myProfile.memberNo)||null;
+
+    if(isCreatingAsAdmin){
+      storeOwnerUid = "admin_client_" + Date.now();
+      storeOwnerUsername = "";
+      storeOwnerMemberNo = null;
+      if(typeof window.resolveTargetPostOwnerByPhone === 'function'){
+        try {
+          const resolvedStoreOwner = await window.resolveTargetPostOwnerByPhone(phone);
+          if(resolvedStoreOwner && resolvedStoreOwner.registered && resolvedStoreOwner.uid){
+            storeOwnerUid = resolvedStoreOwner.uid;
+            storeOwnerUsername = resolvedStoreOwner.username || "";
+            storeOwnerMemberNo = resolvedStoreOwner.memberNo ?? null;
+          }
+        } catch(e){}
+      }
+    }
 
     const storeData={
 
-      ownerUid: isCreatingAsAdmin ? ("admin_client_" + Date.now()) : auth.currentUser.uid,
+      ownerUid: storeOwnerUid,
 
-      ownerUsername: isCreatingAsAdmin ? "" : ((myProfile&&myProfile.username)||""),
+      ownerUsername: storeOwnerUsername,
 
-      ownerMemberNo: isCreatingAsAdmin ? null : ((myProfile&&myProfile.memberNo)||null),
+      ownerMemberNo: storeOwnerMemberNo,
 
       ownerEmail: ownerEmail || "", // Email is completely optional!
 
@@ -15140,6 +15434,10 @@ window.submitStore=async()=>{
       closeOverlay();
 
     } else {
+
+      if(storeOwnerUid && !String(storeOwnerUid).startsWith("admin_client_")){
+        try{await updateDoc(doc(db,"profiles",storeOwnerUid),{storeId:ref.id});}catch(e){}
+      }
 
       showToast("✅ تم إنشاء واعتماد المتجر بنجاح! يمكنك إضافة الوجبات والمنتجات له الآن","success", 5000);
 
@@ -15340,6 +15638,34 @@ window.deleteStore=async(id)=>{
 
    ============================================ */
 
+function syncFormPostPhoneUI(targetPhoneRaw, isStorePostFlag){
+  const me = (typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null;
+  const prof = (typeof myProfile !== 'undefined') ? myProfile : null;
+  const isAdminUser = (typeof isAdmin !== 'undefined' && isAdmin) || (typeof window.isUserAdmin === 'function' && window.isUserAdmin(me, prof));
+  const phoneEl = document.getElementById("phone");
+  const helpEl = document.getElementById("postPhoneHelp");
+  const chBtn = document.getElementById("postChangePhoneBtn");
+  if(!phoneEl) return;
+
+  phoneEl.value = targetPhoneRaw ? formatCallPhone(targetPhoneRaw) : "";
+
+  if(isAdminUser){
+    phoneEl.removeAttribute("readonly");
+    phoneEl.style.background = "";
+    if(helpEl) helpEl.textContent = "👑 وضع الأدمن/المالك: يمكنك كتابة رقم أي شخص (مسجل أو غير مسجل) وسينتقل الإعلان لصاحبه تلقائياً عند التسجيل.";
+    if(chBtn) chBtn.style.display = "none";
+  } else {
+    phoneEl.setAttribute("readonly", "readonly");
+    phoneEl.style.background = "var(--bg)";
+    if(helpEl){
+      helpEl.textContent = isStorePostFlag
+        ? "🔒 رقم التواصل مربوط برقم المتجر/حسابك الموثّق عبر واتساب (OTP)."
+        : "🔒 يظهر في الإعلان رقم حسابك الموثّق عبر واتساب فقط. لتغييره يجب توثيق رقم جديد بـ OTP.";
+    }
+    if(chBtn) chBtn.style.display = isStorePostFlag ? "none" : "inline-flex";
+  }
+}
+
 window.editPost=(id)=>{
 
 if(!auth.currentUser)return;
@@ -15374,11 +15700,10 @@ document.getElementById("category").value=post.category||"سيارات ومرك�
 
 document.getElementById("city").value=post.city||"";
 
-const userPhone=(myProfile&&myProfile.phone)||post.phone||"";
+const isAdminEdit = (typeof isAdmin !== 'undefined' && isAdmin) || (typeof window.isUserAdmin === 'function' && window.isUserAdmin(auth.currentUser, myProfile));
+const userPhone = isAdminEdit ? (post.phone || (myProfile && myProfile.phone) || "") : ((myProfile && myProfile.phone) || post.phone || "");
 
-document.getElementById("phone").value=userPhone?formatCallPhone(userPhone):"";
-
-document.getElementById("phone").removeAttribute("readonly");
+syncFormPostPhoneUI(userPhone, !!post.storeId);
 
 document.getElementById("description").value=post.description||"";
 
@@ -15532,11 +15857,9 @@ document.getElementById("discountField").style.display="block";
 
 const userPhone=(myProfile&&myProfile.phone)||"";
 
-const displayPhone = (isStore && activeStore && (activeStore.phone || activeStore.callPhone)) ? (activeStore.phone || activeStore.callPhone) : userPhone;
+const displayPhone = (isStore && activeStore && (activeStore.callPhone || activeStore.phone)) ? (activeStore.callPhone || activeStore.phone) : userPhone;
 
-document.getElementById("phone").value=displayPhone?formatCallPhone(displayPhone):"";
-
-document.getElementById("phone").removeAttribute("readonly");
+syncFormPostPhoneUI(displayPhone, isStore);
 
 document.getElementById("city").value=(isStore?activeStore.city:"");
 
@@ -15765,6 +16088,262 @@ async function dispatchWhatsAppOtp(cleanPhone, code, message) {
   }
 }
 
+window._extractRealEmail = function(rawEmail){
+  const s = String(rawEmail || "").toLowerCase().trim();
+  if(!s || !s.includes("@") || s.startsWith("wa_") || s.endsWith("@tasawuq.ly") || s.endsWith("@tasawuqnow.com")) return "";
+  return s;
+};
+
+window._getAccountRealEmails = function(me, prof){
+  const set = new Set();
+  [
+    me && me.email,
+    prof && prof.email,
+    window._linkedProfileState && window._linkedProfileState.email
+  ].forEach(raw => {
+    const clean = window._extractRealEmail(raw);
+    if(clean) set.add(clean);
+  });
+  return Array.from(set);
+};
+
+window.checkPhoneAvailabilityForCurrentUser = async function(cleanPhone, userOverride){
+  const me = userOverride || ((typeof auth !== 'undefined' && auth && auth.currentUser) ? auth.currentUser : null);
+  const candUids = (typeof window.getCandidateUids === 'function')
+    ? window.getCandidateUids(me ? me.uid : null)
+    : (me && me.uid ? [me.uid] : []);
+  const myRealEmails = window._getAccountRealEmails(me, typeof myProfile !== 'undefined' ? myProfile : null);
+  const sbCheck = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+
+  let existingUidToMerge = null;
+  if(!sbCheck || !cleanPhone) return { ok: true, existingUidToMerge: null, candUids, myRealEmails };
+
+  try {
+    // توسيع candUids بأي ملف يملك نفس البريد الحقيقي قبل الفحص لمنع تضارب الحساب الموحد
+    if(myRealEmails.length > 0){
+      const { data: myEmailProfs } = await sbCheck.from("profiles").select("id,email").in("email", myRealEmails).limit(10);
+      if(Array.isArray(myEmailProfs)){
+        myEmailProfs.forEach(p => { if(p && p.id && !candUids.includes(p.id)) candUids.push(p.id); });
+      }
+    }
+
+    const [{ data: pRows }, { data: profRows }] = await Promise.all([
+      sbCheck.from("phones").select("uid,email,phone").eq("phone", cleanPhone).limit(5),
+      sbCheck.from("profiles").select("id,email,name,member_no,store_id,phone").eq("phone", cleanPhone).limit(10)
+    ]);
+
+    if(Array.isArray(pRows)){
+      for(const row of pRows){
+        if(!row || !row.uid || candUids.includes(row.uid)) continue;
+        const rowRealEmail = window._extractRealEmail(row.email);
+        if(rowRealEmail && myRealEmails.includes(rowRealEmail)){
+          candUids.push(row.uid);
+          continue;
+        }
+        if(rowRealEmail && !myRealEmails.includes(rowRealEmail)){
+          return {
+            ok: false,
+            msg: "❌ هذا الرقم مسجل وموثق بحساب آخر بالفعل! لا يمكنك استخدامه إلا بعد حذف الحساب الآخر.",
+            existingUidToMerge: null,
+            candUids,
+            myRealEmails
+          };
+        }
+        if(!existingUidToMerge) existingUidToMerge = row.uid;
+      }
+    }
+
+    if(Array.isArray(profRows)){
+      for(const p of profRows){
+        if(!p || !p.id || candUids.includes(p.id)) continue;
+        const pRealEmail = window._extractRealEmail(p.email);
+        if(pRealEmail && myRealEmails.includes(pRealEmail)){
+          candUids.push(p.id);
+          continue;
+        }
+        if(pRealEmail && !myRealEmails.includes(pRealEmail)){
+          return {
+            ok: false,
+            msg: "❌ هذا الرقم مسجل وموثق بحساب آخر بالفعل! لا يمكنك استخدامه إلا بعد حذف الحساب الآخر.",
+            existingUidToMerge: null,
+            candUids,
+            myRealEmails
+          };
+        }
+        if(!existingUidToMerge) existingUidToMerge = p.id;
+      }
+    }
+  } catch(e){}
+
+  return { ok: true, existingUidToMerge, candUids, myRealEmails };
+};
+
+window.resolveTargetPostOwnerByPhone = async function(rawPhone){
+  const cleanTargetPhone = (typeof normalizePhone === 'function') ? normalizePhone(rawPhone) : String(rawPhone || '').replace(/[^0-9]/g, '');
+  const localLabel = (typeof formatCallPhone === 'function') ? formatCallPhone(cleanTargetPhone) : cleanTargetPhone;
+  const fallbackOwner = {
+    registered: false,
+    uid: "pending_phone_" + cleanTargetPhone,
+    name: "بائع (" + localLabel + ")",
+    memberNo: null,
+    username: ""
+  };
+  if(!cleanTargetPhone || cleanTargetPhone.length < 8) return fallbackOwner;
+
+  const last8 = cleanTargetPhone.slice(-8);
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+
+  if(sb){
+    try {
+      const [{ data: phoneRows }, { data: profRows }] = await Promise.all([
+        sb.from("phones").select("uid,phone").or(`phone.eq.${cleanTargetPhone},phone.ilike.*${last8}`).limit(5),
+        sb.from("profiles").select("id,name,username,member_no,phone,email").or(`phone.eq.${cleanTargetPhone},phone.ilike.*${last8}`).limit(10)
+      ]);
+
+      const exactProf = Array.isArray(profRows) && (
+        profRows.find(r => r && normalizePhone(r.phone || "") === cleanTargetPhone && r.name && r.name !== "مستخدم") ||
+        profRows.find(r => r && r.phone && String(r.phone).replace(/[^0-9]/g, "").endsWith(last8) && r.name && r.name !== "مستخدم") ||
+        profRows[0]
+      );
+      if(exactProf && exactProf.id){
+        return {
+          registered: true,
+          uid: exactProf.id,
+          name: (exactProf.name && exactProf.name !== "مستخدم") ? exactProf.name : ("عضو (" + localLabel + ")"),
+          memberNo: exactProf.member_no != null ? exactProf.member_no : null,
+          username: exactProf.username || ""
+        };
+      }
+
+      const exactPhoneRow = Array.isArray(phoneRows) && (
+        phoneRows.find(r => r && normalizePhone(r.phone || "") === cleanTargetPhone && r.uid) ||
+        phoneRows.find(r => r && r.uid)
+      );
+      if(exactPhoneRow && exactPhoneRow.uid){
+        const { data: uProf } = await sb.from("profiles").select("id,name,username,member_no").eq("id", exactPhoneRow.uid).limit(1);
+        const pObj = uProf && uProf[0];
+        return {
+          registered: true,
+          uid: exactPhoneRow.uid,
+          name: (pObj && pObj.name && pObj.name !== "مستخدم") ? pObj.name : ("عضو (" + localLabel + ")"),
+          memberNo: (pObj && pObj.member_no != null) ? pObj.member_no : null,
+          username: (pObj && pObj.username) || ""
+        };
+      }
+    } catch(e){}
+  }
+
+  if(Array.isArray(allPosts)){
+    const matchedPost = allPosts.find(p =>
+      p && p.phone && String(p.phone).replace(/[^0-9]/g, "").endsWith(last8) &&
+      p.uid && !String(p.uid).startsWith("pending_phone_") && !String(p.uid).startsWith("admin") &&
+      (typeof isAbdoUser !== 'function' || !isAbdoUser(p.uid))
+    );
+    if(matchedPost && matchedPost.uid){
+      return {
+        registered: true,
+        uid: matchedPost.uid,
+        name: matchedPost.sellerName || ("عضو (" + localLabel + ")"),
+        memberNo: matchedPost.sellerMemberNo ?? null,
+        username: matchedPost.sellerUsername || ""
+      };
+    }
+  }
+
+  return fallbackOwner;
+};
+
+window.claimPendingPhonePostsAndStores = async function(cleanPhone, targetUid, meta = {}){
+  const normPhone = (typeof normalizePhone === 'function') ? normalizePhone(cleanPhone) : String(cleanPhone || '').replace(/[^0-9]/g, '');
+  if(!normPhone || normPhone.length < 8 || !targetUid) return;
+
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  const pendingUid = "pending_phone_" + normPhone;
+  const localPhone = (typeof formatCallPhone === 'function') ? formatCallPhone(normPhone) : normPhone;
+  const last8 = normPhone.slice(-8);
+  const isTargetAbdo = (typeof isAbdoUser === 'function') && isAbdoUser(targetUid);
+  const sellerNameVal = (meta.name && meta.name !== "مستخدم") ? meta.name : ("عضو (" + localPhone + ")");
+
+  try {
+    if(sb){
+      // 1) نقل ملكية الإعلانات الشخصية المعلقة لهذا الرقم أو التي نشرها الأدمن لصاحب الرقم المسجل
+      const { data: candidatePosts } = await sb
+        .from("posts")
+        .select("id,uid,phone,store_id")
+        .or(`uid.eq.${pendingUid},phone.eq.${normPhone},phone.eq.${localPhone},phone.ilike.*${last8}`)
+        .limit(100);
+
+      if(Array.isArray(candidatePosts) && candidatePosts.length > 0){
+        const claimableIds = candidatePosts.filter(p => {
+          if(!p || p.store_id) return false;
+          const pUid = String(p.uid || "");
+          if(pUid === pendingUid || pUid.startsWith("pending_phone_") || pUid.startsWith("admin_client_")) return true;
+          const pNorm = normalizePhone(p.phone || "");
+          if(!isTargetAbdo && pNorm === normPhone && normPhone !== "218928476784" && typeof ABDO_UIDS !== 'undefined' && ABDO_UIDS.includes(pUid)){
+            return true;
+          }
+          return false;
+        }).map(p => p.id);
+
+        if(claimableIds.length > 0){
+          await sb.from("posts").update({
+            uid: targetUid,
+            phone: normPhone,
+            seller_name: sellerNameVal,
+            seller_member_no: meta.memberNo != null ? meta.memberNo : null,
+            seller_username: meta.username || ""
+          }).in("id", claimableIds);
+
+          if(Array.isArray(allPosts)){
+            allPosts.forEach(p => {
+              if(p && claimableIds.includes(p.id)){
+                p.uid = targetUid;
+                p.phone = normPhone;
+                p.sellerName = sellerNameVal;
+                p.sellerMemberNo = meta.memberNo != null ? meta.memberNo : null;
+                p.sellerUsername = meta.username || "";
+              }
+            });
+          }
+        }
+      }
+
+      // 2) نقل ملكية المتجر المنشأ من قِبل الأدمن لهذا الرقم إذا لم يكن لدى الحساب متجر مربوط بالفعل
+      const { data: candidateStores } = await sb
+        .from("stores")
+        .select("id,owner_uid,phone,store_name:name")
+        .or(`phone.eq.${normPhone},phone.eq.${localPhone},phone.ilike.*${last8}`)
+        .limit(10);
+
+      if(Array.isArray(candidateStores) && candidateStores.length > 0){
+        const adminClientStore = candidateStores.find(s => s && s.owner_uid && String(s.owner_uid).startsWith("admin_client_"));
+        if(adminClientStore){
+          await sb.from("stores").update({
+            owner_uid: targetUid,
+            owner_username: meta.username || "",
+            owner_member_no: meta.memberNo != null ? meta.memberNo : null
+          }).eq("id", adminClientStore.id);
+
+          if(!meta.storeId){
+            await sb.from("profiles").update({ store_id: adminClientStore.id }).eq("id", targetUid);
+            if(typeof myProfile !== 'undefined' && myProfile) myProfile.storeId = adminClientStore.id;
+          }
+          if(Array.isArray(allStores)){
+            const ls = allStores.find(x => x && x.id === adminClientStore.id);
+            if(ls){
+              ls.ownerUid = targetUid;
+              ls.ownerUsername = meta.username || "";
+              ls.ownerMemberNo = meta.memberNo != null ? meta.memberNo : null;
+            }
+          }
+        }
+      }
+    }
+  } catch(e){
+    console.warn("claimPendingPhonePostsAndStores notice:", e);
+  }
+};
+
 window.openPhoneVerificationModal = function(prefillPhone, forceChange = false){
   const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
   if(!forceChange && !prefillPhone && me && typeof window.isUserPhoneVerified === 'function' && window.isUserPhoneVerified(me, myProfile)){
@@ -15777,8 +16356,16 @@ window.openPhoneVerificationModal = function(prefillPhone, forceChange = false){
 
   const phoneInput = document.getElementById("pvPhoneNumber");
   if(phoneInput){
-    const targetRaw = prefillPhone || (myProfile && myProfile.phone) || "";
-    phoneInput.value = targetRaw ? formatCallPhone(targetRaw) : "";
+    const isVerifiedAlready = me && typeof window.isUserPhoneVerified === 'function' && window.isUserPhoneVerified(me, myProfile);
+    if(prefillPhone){
+      phoneInput.value = formatCallPhone(prefillPhone);
+    } else if(forceChange && isVerifiedAlready){
+      phoneInput.value = "";
+      phoneInput.placeholder = "أدخل الرقم الجديد مثل 091XXXXXXX";
+    } else {
+      const targetRaw = (myProfile && myProfile.phone) || "";
+      phoneInput.value = targetRaw ? formatCallPhone(targetRaw) : "";
+    }
     setTimeout(() => phoneInput.focus(), 200);
   }
 
@@ -15834,26 +16421,22 @@ window.sendPvOtp = async function(){
     return;
   }
 
-  // 🔒 فحص ما إذا كان الرقم مرتبطاً بحساب سابق لدمج وتوحيد الحسابين عند إدخال كود OTP
-  let existingUidToMerge = null;
-  const sbCheck = window.supabase || supabase;
-  if(sbCheck){
-    try {
-      const { data: existingLink } = await sbCheck.from("phones").select("uid").eq("phone", cleanPhone).maybeSingle();
-      const me = auth.currentUser;
-      const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me ? me.uid : null) : [me ? me.uid : ''];
-      if(existingLink && existingLink.uid && !candUids.includes(existingLink.uid)){
-        existingUidToMerge = existingLink.uid;
-        showToast("ℹ️ هذا الرقم مسجل مسبقاً، أدخل كود التحقق لتوحيد ودمج الحسابين في حساب واحد موحد", "info", 5000);
-      }
-    } catch(e){}
+  // 🔒 فحص ما إذا كان الرقم مرتبطاً بحساب آخر لمنع تعدد الحسابات بنفس الرقم
+  const avail = await window.checkPhoneAvailabilityForCurrentUser(cleanPhone, auth.currentUser);
+  if(!avail.ok){
+    showToast(avail.msg || "❌ هذا الرقم مسجل وموثق بحساب آخر بالفعل!", "error", 6000);
+    return;
+  }
+  const existingUidToMerge = avail.existingUidToMerge || null;
+  if(existingUidToMerge){
+    showToast("ℹ️ هذا الرقم مسجل مسبقاً، أدخل كود التحقق لتوحيد ودمج الحسابين في حساب واحد موحد", "info", 5000);
   }
 
   const code = Math.floor(1000 + Math.random() * 9000).toString();
   const expiresAt = Date.now() + 10 * 60 * 1000;
 
   const verificationPhone = window.VERIFICATION_WHATSAPP_NUMBER || "213554125657";
-  const waMsg = "تأكيد رقمي في تسوق الآن: كود التوثيق هو [ " + code + " ] لهاتف " + localPhone;
+  const waMsg = "تأكيد رقمي في تسوق الآن: كود [ " + code + " ] لهاتف " + localPhone;
   const waUrl = "https://wa.me/" + verificationPhone + "?text=" + encodeURIComponent(waMsg);
 
   window._pvActiveSession = {
@@ -15961,97 +16544,151 @@ window.confirmPvOtp = async function(){
 
   try {
     const sb = window.supabase || supabase;
-    const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+    const avail = await window.checkPhoneAvailabilityForCurrentUser(cleanPhone, me);
+    if(!avail.ok){
+      showToast(avail.msg || "❌ هذا الرقم مسجل وموثق بحساب آخر بالفعل!", "error", 5500);
+      return;
+    }
 
-    // Check if an older account (e.g. Phone login) already used this OTP-verified phone number
-    let primaryUid = me.uid;
+    const candUids = Array.isArray(avail.candUids) && avail.candUids.length
+      ? [...avail.candUids]
+      : ((typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid]);
+    const myRealEmails = Array.isArray(avail.myRealEmails) ? avail.myRealEmails : window._getAccountRealEmails(me, myProfile);
+    const realEmailLower = myRealEmails[0] || "";
+
+    const prevPrimaryUid =
+      (window._linkedProfileState && window._linkedProfileState.userUid === me.uid && window._linkedProfileState.masterUid) ||
+      (myProfile && (myProfile.originalUid || myProfile.original_uid)) ||
+      me.uid;
+    let primaryUid = prevPrimaryUid;
+    const hasEstablishedCurrentProfile = !!(
+      (myProfile && (myProfile.memberNo != null || myProfile.member_no != null || myProfile.username || myProfile.storeId || myProfile.store_id)) ||
+      realEmailLower
+    );
+
     if(sb){
       try {
-        const { data: pExist } = await sb.from("phones").select("*").eq("phone", cleanPhone).limit(5);
+        const [{ data: pExist }, { data: profExist }] = await Promise.all([
+          sb.from("phones").select("uid,email").eq("phone", cleanPhone).limit(5),
+          sb.from("profiles").select("id,email,name,username,member_no,store_id").eq("phone", cleanPhone).limit(10)
+        ]);
         if(Array.isArray(pExist)){
           pExist.forEach(r => { if(r && r.uid && !candUids.includes(r.uid)) candUids.push(r.uid); });
-          const firstUid = pExist[0] && pExist[0].uid;
-          if(firstUid && firstUid !== me.uid) primaryUid = firstUid;
         }
-        const { data: profExist } = await sb.from("profiles").select("id,email").eq("phone", cleanPhone).limit(10);
         if(Array.isArray(profExist)){
           profExist.forEach(r => { if(r && r.id && !candUids.includes(r.id)) candUids.push(r.id); });
+          if(!hasEstablishedCurrentProfile){
+            const fullExisting = profExist.find(r => r && r.id && (r.member_no != null || r.store_id || (r.username && r.username.trim())));
+            if(fullExisting && fullExisting.id) primaryUid = fullExisting.id;
+          }
         }
       } catch(e){}
     }
 
     if(session.existingUidToMerge && !candUids.includes(session.existingUidToMerge)){
       candUids.push(session.existingUidToMerge);
-      if(primaryUid === me.uid) primaryUid = session.existingUidToMerge;
     }
+
     const allLinkedUids = Array.from(new Set([me.uid, primaryUid, ...candUids].filter(Boolean)));
-    const hasRealEmail = me.email && !me.email.startsWith("wa_") && !me.email.endsWith("@tasawuq.ly");
-
-    const updateData = {
-      phone: cleanPhone,
-      local_phone: localPhone,
-      phone_verified: true,
-      whatsapp_verified: true,
-      aliasUids: allLinkedUids,
-      alias_uids: allLinkedUids,
-      originalUid: primaryUid,
-      updated_at: now
-    };
-    if(hasRealEmail) updateData.email = me.email;
-
-    const safeSupaProfileUpdate = {
-      phone: cleanPhone,
-      alias_uids: allLinkedUids,
-      updated_at: now
-    };
-    if(hasRealEmail) safeSupaProfileUpdate.email = me.email;
+    const secondaryUids = allLinkedUids.filter(u => u && u !== primaryUid);
 
     if(sb){
-      // تحديث جميع الحسابات المدمجة لربطها في نفس اللحظة
-      await sb.from("profiles").update(safeSupaProfileUpdate).in("id", allLinkedUids).catch(()=>{});
-      await sb.from("phones").upsert({
+      // 1) إزالة أي رقم قديم عن الصفوف الفرعية أولاً حتى لا يحدث تضارب قيد UNIQUE على عمود phone
+      if(secondaryUids.length > 0){
+        const aliasPatch = { phone: null, updated_at: now };
+        if(realEmailLower) aliasPatch.email = realEmailLower;
+        await sb.from("profiles").update(aliasPatch).in("id", secondaryUids);
+      }
+
+      // 2) تحديث الرقم في الجدول الرئيسي profiles بالأعمدة الحقيقية الموجودة فقط
+      const primaryPatch = { phone: cleanPhone, updated_at: now };
+      if(realEmailLower) primaryPatch.email = realEmailLower;
+
+      const { data: updatedPrimaryRows, error: profUpdErr } = await sb
+        .from("profiles")
+        .update(primaryPatch)
+        .eq("id", primaryUid)
+        .select("id,phone");
+
+      if(profUpdErr){
+        throw new Error(profUpdErr.message || "تعذر تحديث رقم الهاتف في الملف الشخصي");
+      }
+
+      if(!Array.isArray(updatedPrimaryRows) || updatedPrimaryRows.length === 0){
+        const insertProfile = {
+          id: primaryUid,
+          name: (myProfile && myProfile.name && myProfile.name !== "مستخدم") ? myProfile.name : (me.displayName || "عضو تسوق الآن"),
+          phone: cleanPhone,
+          email: realEmailLower || me.email || null,
+          created_at: now,
+          updated_at: now
+        };
+        const { error: profInsErr } = await sb.from("profiles").upsert(insertProfile, { onConflict: "id" });
+        if(profInsErr){
+          throw new Error(profInsErr.message || "تعذر إنشاء وتحديث سجل الملف الشخصي");
+        }
+      }
+
+      // 3) حذف جميع الأرقام السابقة المرتبطة بهذا الحساب أو بهذا الإيميل بحيث يبقى الرقم الجديد فقط موثقاً
+      await sb.from("phones").delete().in("uid", allLinkedUids).neq("phone", cleanPhone);
+      if(realEmailLower){
+        await sb.from("phones").delete().eq("email", realEmailLower).neq("phone", cleanPhone);
+      }
+
+      const { error: phoneUpsertErr } = await sb.from("phones").upsert({
         phone: cleanPhone,
         uid: primaryUid,
-        email: hasRealEmail ? me.email : ("wa_" + cleanPhone + "@tasawuq.ly"),
+        email: realEmailLower || ("wa_" + cleanPhone + "@tasawuq.ly"),
         local_phone: localPhone,
         linked_at: now
-      }, { onConflict: "phone" }).catch(()=>{});
+      }, { onConflict: "phone" });
+
+      if(phoneUpsertErr){
+        throw new Error(phoneUpsertErr.message || "تعذر حفظ الرقم في جدول الهواتف");
+      }
     }
 
-    if(typeof db !== 'undefined' && db && typeof setDoc === 'function'){
-      allLinkedUids.forEach(u => {
-        setDoc(doc(db, "profiles", u), updateData, { merge: true }).catch(()=>{});
-      });
-      setDoc(doc(db, "phones", cleanPhone), {
-        phone: cleanPhone,
-        uid: primaryUid,
-        aliasUids: allLinkedUids,
-        email: hasRealEmail ? me.email : "",
-        localPhone: localPhone,
-        linkedAt: now
-      }, { merge: true }).catch(()=>{});
-    }
-
-    // تحديث البيانات الحالية في الذاكرة والشاشة
+    // تحديث البيانات الحالية في الذاكرة والشاشة والكاش المحلي
     if(!myProfile) myProfile = {};
     myProfile.phone = cleanPhone;
     myProfile.local_phone = localPhone;
+    myProfile.localPhone = localPhone;
     myProfile.phone_verified = true;
     myProfile.whatsapp_verified = true;
     myProfile.originalUid = primaryUid;
     myProfile.original_uid = primaryUid;
-    myProfile.aliasUids = Array.from(new Set(candUids));
-    myProfile.alias_uids = myProfile.aliasUids;
+    myProfile.aliasUids = allLinkedUids;
+    myProfile.alias_uids = allLinkedUids;
+    if(realEmailLower) myProfile.email = realEmailLower;
+
     window._linkedProfileState = {
       ...(window._linkedProfileState || {}),
       userUid: me.uid,
       masterUid: primaryUid,
-      aliasUids: myProfile.aliasUids,
-      phone: cleanPhone
+      aliasUids: allLinkedUids,
+      phone: cleanPhone,
+      ...(realEmailLower ? { email: realEmailLower } : {})
     };
+
+    if(!window.sellersProfileCache) window.sellersProfileCache = {};
+    allLinkedUids.forEach(au => {
+      window.sellersProfileCache[au] = {
+        ...(window.sellersProfileCache[au] || {}),
+        id: au,
+        phone: cleanPhone,
+        localPhone: localPhone,
+        local_phone: localPhone,
+        phone_verified: true,
+        whatsapp_verified: true,
+        ...(realEmailLower ? { email: realEmailLower } : {})
+      };
+      try { localStorage.setItem("tasawuq_phone_verified_" + au, "1"); } catch(e){}
+    });
+    try { localStorage.setItem("tasawuq_auth_phone", cleanPhone); } catch(e){}
+
     if(typeof setupUserWalletListener === 'function') setupUserWalletListener(me.uid);
 
-    // تحديث شارة التوثيق في البروفايل
+    // تحديث شارة التوثيق والمدخلات في البروفايل
     const phvEl = document.getElementById("accountPhoneVerifiedBadge");
     const phvNum = document.getElementById("accountPhoneVerifiedNum");
     if(phvEl){
@@ -16060,27 +16697,58 @@ window.confirmPvOtp = async function(){
     }
     const myPhoneInp = document.getElementById("myPhone");
     if(myPhoneInp) myPhoneInp.value = localPhone;
+    const isMeAdminNow = (typeof isAdmin !== 'undefined' && isAdmin) || (typeof window.isUserAdmin === 'function' && window.isUserAdmin(me, myProfile));
+    const formPhoneInp = document.getElementById("phone");
+    if(formPhoneInp && !isMeAdminNow && !window._isStorePost) formPhoneInp.value = localPhone;
+    const spInp = document.getElementById("storePhone");
+    if(spInp && !isMeAdminNow) spInp.value = localPhone;
+    const espInp = document.getElementById("editStorePhone");
+    if(espInp && !isMeAdminNow) espInp.value = localPhone;
     if(typeof updateAccountPhoneUI === 'function') updateAccountPhoneUI();
+    if(typeof renderCartUI === 'function' && !document.getElementById("cartOverlay")?.classList.contains("hidden")) renderCartUI();
 
-    // تحديث إعلانات المستخدم ومتجره بالرقم الموثق الجديد
+    if(primaryUid !== prevPrimaryUid && typeof startProfileListener === 'function'){
+      startProfileListener(me);
+    }
+
+    // تحديث إعلانات المستخدم الشخصية ومتجره بالرقم الموثق الجديد + نقل أي إعلانات معلقة أنشأها الأدمن لهذا الرقم
     try {
-      const mine = allPosts.filter(p => (typeof window.isPostMine === "function" ? window.isPostMine(p) : p.uid === me.uid));
+      const mine = allPosts.filter(p => (typeof window.isPostMine === "function" ? window.isPostMine(p) : allLinkedUids.includes(p.uid)));
       mine.forEach(p => p.phone = cleanPhone);
-      if(typeof db !== 'undefined' && db){
-        Promise.all(mine.map(p => updateDoc(doc(db, "posts", p.id), { phone: cleanPhone }).catch(()=>{}))).catch(()=>{});
-      }
-      if(myStore && typeof db !== 'undefined' && db){
-        updateDoc(doc(db, "stores", myStore.id), { phone: cleanPhone }).catch(()=>{});
-        myStore.phone = cleanPhone;
+      if(sb){
+        await sb.from("posts").update({ phone: cleanPhone }).in("uid", allLinkedUids).is("store_id", null);
+        await sb.from("stores").update({ phone: cleanPhone }).in("owner_uid", allLinkedUids);
+        if(myStore){
+          myStore.phone = cleanPhone;
+        }
+        if(Array.isArray(allStores)){
+          allStores.forEach(st => { if(st && allLinkedUids.includes(st.ownerUid)) st.phone = cleanPhone; });
+        }
+      } else if(typeof db !== 'undefined' && db){
+        await Promise.allSettled(mine.map(p => updateDoc(doc(db, "posts", p.id), { phone: cleanPhone }).catch(()=>{})));
+        if(myStore){
+          await updateDoc(doc(db, "stores", myStore.id), { phone: cleanPhone }).catch(()=>{});
+          myStore.phone = cleanPhone;
+        }
       }
     } catch(e){}
 
-    showToast("🎉 مبارك! تم توثيق رقم هاتفك عبر واتساب بنجاح وأصبح حسابك موثقاً رسمياً 🇱🇾", "success", 5000);
+    if(typeof window.claimPendingPhonePostsAndStores === 'function'){
+      await window.claimPendingPhonePostsAndStores(cleanPhone, primaryUid, {
+        name: myProfile.name,
+        username: myProfile.username,
+        memberNo: myProfile.memberNo ?? myProfile.member_no ?? null,
+        storeId: myProfile.storeId || (myStore && myStore.id) || null
+      });
+    }
+
+    window._pvActiveSession = null;
+    showToast("🎉 تم تحديث وتوثيق رقم هاتفك الجديد بنجاح وأصبح معتمداً في حسابك 🇱🇾", "success", 5000);
     closePhoneVerificationModal();
 
   } catch(err){
     console.error("Pv confirmation error:", err);
-    showToast("حدث خطأ أثناء حفظ التوثيق: " + (err.message || err), "error");
+    showToast("❌ حدث خطأ أثناء حفظ الرقم الجديد: " + (err.message || err), "error", 5500);
   } finally {
     if(confirmBtn){
       confirmBtn.disabled = false;
@@ -16506,7 +17174,13 @@ window.openAccount=(skipHistory)=>{
     if(_sbEarly && candUids.length > 0){
       _sbEarly.from("profiles").select("*").in("id", candUids).then(res => {
         if(res && res.data && res.data.length){
-          const pData = res.data.find(d => d.name && d.name !== "مستخدم" && (isAbdo || (d.name !== "Abdo Alkera" && !d.name.includes("Alkera")))) || res.data[0];
+          const validRows = res.data.filter(d => d && (isAbdo || (d.name !== "Abdo Alkera" && !(d.name && d.name.includes("Alkera")))));
+          const pData =
+            validRows.find(d => d.member_no != null && d.phone && d.name && d.name !== "مستخدم") ||
+            validRows.find(d => d.email && !String(d.email).startsWith("wa_") && d.phone && d.name && d.name !== "مستخدم") ||
+            validRows.find(d => d.phone && d.name && d.name !== "مستخدم") ||
+            validRows.find(d => d.name && d.name !== "مستخدم") ||
+            res.data[0];
           if(pData){
             if(!myProfile) myProfile = {};
             if(pData.name && pData.name !== "مستخدم" && (isAbdo || (pData.name !== "Abdo Alkera" && !pData.name.includes("Alkera")))) {
@@ -16647,6 +17321,7 @@ window.openAccount=(skipHistory)=>{
     }
 
     if(typeof updateAccountPhoneUI === 'function') updateAccountPhoneUI();
+    if(typeof renderCartUI === 'function' && !document.getElementById("cartOverlay")?.classList.contains("hidden")) renderCartUI();
 
     // جلب عداد المتابعين وأتابعهم عبر معرفات الحساب الموحدة بدقة تامة وبدون تكرار
     if (_sbEarly && candUids.length > 0) {
@@ -17084,17 +17759,20 @@ window.saveMyEmail = async () => {
   }
 };
 
-window.saveMyPhone=async()=>{
+window.saveMyPhone=async(overrideRawPhone)=>{
+
+  if(window._savingMyPhone) return;
 
   const me=(typeof auth !== 'undefined' && auth && auth.currentUser) || null;
 
   if(!me){authOverlay.classList.remove("hidden");return;}
 
   const input=document.getElementById("myPhone");
+  const verifyBtn=document.getElementById("btnAccountVerifyWa");
 
-  if(!input)return;
+  if(!input && typeof overrideRawPhone !== 'string')return;
 
-  const raw=(input.value||"").trim();
+  const raw=((typeof overrideRawPhone === 'string' ? overrideRawPhone : (input ? input.value : "")) || "").trim();
 
   if(!raw){
     if(typeof openPhoneVerificationModal === 'function') openPhoneVerificationModal("", true);
@@ -17107,40 +17785,45 @@ window.saveMyPhone=async()=>{
 
   const cleanNew=v.value;
 
+  const currentNormPhone = myProfile && myProfile.phone ? normalizePhone(myProfile.phone) : "";
   const isAlreadyVerified = myProfile && (myProfile.phone_verified || myProfile.whatsapp_verified) && (typeof window.isUserPhoneVerified === 'function' ? window.isUserPhoneVerified(me, myProfile) : true);
-  if(myProfile && myProfile.phone === cleanNew && isAlreadyVerified){
+  if(currentNormPhone && currentNormPhone === cleanNew && isAlreadyVerified){
     // إذا ضغط الزر دون تغيير الرقم الموجود، نفتح نافذة التغيير ليتمكن من كتابة الرقم الجديد وتوثيقه بـ OTP
     if(typeof openPhoneVerificationModal === 'function') openPhoneVerificationModal("", true);
     return;
   }
 
-  // 1) فحص هل الرقم مستخدم وموثق في حساب مستخدم آخر لمنع انتحال الأرقام
-  const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
-  const sb = window.supabase || supabase;
-  if(sb){
-    try {
-      const { data: pData } = await sb.from("phones").select("uid,phone").eq("phone", cleanNew).maybeSingle();
-      if(pData && pData.uid && !candUids.includes(pData.uid)){
-        showToast("❌ هذا الرقم مسجل وموثق بحساب شخص آخر بالفعل! لا يمكنك استخدامه.", "error", 5000);
-        return;
-      }
-    } catch(e){}
-    try {
-      const { data: profData } = await sb.from("profiles").select("id,phone").eq("phone", cleanNew).maybeSingle();
-      if(profData && profData.id && !candUids.includes(profData.id)){
-        showToast("❌ هذا الرقم مسجل وموثق بحساب شخص آخر بالفعل! لا يمكنك استخدامه.", "error", 5000);
-        return;
-      }
-    } catch(e){}
+  window._savingMyPhone = true;
+  const oldBtnHtml = verifyBtn ? verifyBtn.innerHTML : "";
+  if(verifyBtn){
+    verifyBtn.disabled = true;
+    verifyBtn.innerHTML = `<span>⏳</span> <span>جاري التحقق من الرقم...</span>`;
   }
 
-  // 2) إرسال كود OTP على الواتساب للرقم الجديد وإلزام التحقق منه قبل التغيير
-  showToast("📲 جاري إرسال كود التحقق (OTP) إلى واتساب الرقم الجديد...", "info", 4000);
-  if(typeof openPhoneVerificationModal === 'function'){
-    openPhoneVerificationModal(cleanNew, true);
-    setTimeout(() => {
-      if(typeof sendPvOtp === 'function') sendPvOtp();
-    }, 300);
+  try {
+    // 1) فحص توفر الرقم ومنع انتحال أرقام المستخدمين الآخرين عبر الدالة الموحدة
+    if(typeof window.checkPhoneAvailabilityForCurrentUser === 'function'){
+      const avail = await window.checkPhoneAvailabilityForCurrentUser(cleanNew, me);
+      if(!avail.ok){
+        showToast(avail.msg || "❌ هذا الرقم مسجل وموثق بحساب شخص آخر بالفعل! لا يمكنك استخدامه.", "error", 5500);
+        return;
+      }
+    }
+
+    // 2) إرسال كود OTP على الواتساب للرقم الجديد وإلزام التحقق منه قبل التغيير
+    showToast("📲 جاري إرسال كود التحقق (OTP) إلى واتساب الرقم الجديد...", "info", 4000);
+    if(typeof openPhoneVerificationModal === 'function'){
+      openPhoneVerificationModal(cleanNew, true);
+      if(typeof sendPvOtp === 'function'){
+        await sendPvOtp();
+      }
+    }
+  } finally {
+    window._savingMyPhone = false;
+    if(verifyBtn){
+      verifyBtn.disabled = false;
+      verifyBtn.innerHTML = oldBtnHtml;
+    }
   }
 };
 
@@ -17612,7 +18295,10 @@ window.openSeller=async(rawUid,skipHistory)=>{
       bgTasks.push(
         sb.from("profiles").select("*").in("id", profileQueryUids).then(res => {
           if(res && res.data && res.data.length){
-            prof = res.data.find(d => d.email && !String(d.email).startsWith("wa_") && d.name && d.name !== "مستخدم")
+            prof = res.data.find(d => d.email && !String(d.email).startsWith("wa_") && d.phone && d.name && d.name !== "مستخدم")
+              || res.data.find(d => d.member_no != null && d.phone && d.name && d.name !== "مستخدم")
+              || res.data.find(d => d.email && !String(d.email).startsWith("wa_") && d.name && d.name !== "مستخدم")
+              || res.data.find(d => d.phone && d.name && d.name !== "مستخدم")
               || res.data.find(d => d.name && d.name !== "مستخدم")
               || res.data[0];
           }
@@ -18728,11 +19414,16 @@ function startProfileListener(user){
         }).catch(()=>{});
       }
 
-      const i=document.getElementById("myName");if(i && document.activeElement!==i)i.value=myProfile.name||"";
+      const editScreenEl = document.getElementById("editProfileScreen");
+      const isEditingProfile = !!(editScreenEl && !editScreenEl.classList.contains("hidden"));
 
-      const ui=document.getElementById("myUsername");if(ui && document.activeElement!==ui)ui.value=myProfile.username||"";
+      const i=document.getElementById("myName");if(i && !isEditingProfile && document.activeElement!==i)i.value=myProfile.name||"";
 
-      const pi=document.getElementById("myPhone");if(pi && document.activeElement!==pi)pi.value=myProfile.phone?formatCallPhone(myProfile.phone):"";
+      const ui=document.getElementById("myUsername");if(ui && !isEditingProfile && document.activeElement!==ui)ui.value=myProfile.username||"";
+
+      const pi=document.getElementById("myPhone");if(pi && !isEditingProfile && document.activeElement!==pi)pi.value=myProfile.phone?formatCallPhone(myProfile.phone):"";
+
+      if(!isEditingProfile && typeof updateAccountPhoneUI === 'function') updateAccountPhoneUI();
 
       const phvEl = document.getElementById("accountPhoneVerifiedBadge");
       const phvNum = document.getElementById("accountPhoneVerifiedNum");
@@ -19288,6 +19979,8 @@ if(isAdmin){
 
 if(pendingAction==="form"){pendingAction=null;showForm();}
 
+else if(pendingAction==="cart"){pendingAction=null;setTimeout(()=>{if(typeof openCart==="function")openCart();},300);}
+
 else if(pendingAction==="postType"){pendingAction=null;setTimeout(()=>startAddPost(),300);}
 
 else if(pendingAction==="mine"){pendingAction=null;showMyPosts();}
@@ -19368,6 +20061,8 @@ window.logout=async()=>{
   myStore=null;
   isAdmin=false;
   window._activeWaSession=null;
+  window._pvActiveSession=null;
+  window._linkedProfileState=null;
   try{
     localStorage.removeItem("tasawuq_my_name");
     localStorage.removeItem("tasawuq_auth_phone");
@@ -19559,8 +20254,14 @@ window.switchAuthTab = function(tab){
 
 window.formatPhoneInputLive = function(el){
   if(!el) return;
-  let val = el.value.replace(/[^0-9]/g, "");
-  if(val.length > 10) val = val.slice(0, 10);
+  let val = String(el.value || "").replace(/[^0-9]/g, "");
+  if(val.startsWith("00218") && val.length >= 13){
+    val = "0" + val.slice(5);
+  } else if(val.startsWith("218") && val.length >= 12){
+    val = "0" + val.slice(3);
+  }
+  const maxLen = (val.startsWith("00218") || val.startsWith("218")) ? 14 : 10;
+  if(val.length > maxLen) val = val.slice(0, maxLen);
   el.value = val;
 };
 
@@ -19938,6 +20639,7 @@ window.confirmWhatsAppOtp = async function(){
             await sb.from("profiles").upsert({
               id: loggedInUser.uid,
               name: finalName,
+              phone: null,
               store_id: finalStoreId,
               avatar: finalAvatar,
               email: linkedGoogleEmail || null,
@@ -19951,11 +20653,18 @@ window.confirmWhatsAppOtp = async function(){
               member_no: finalMemberNo,
               store_id: finalStoreId,
               avatar: finalAvatar,
-              email: finalEmail,
+              email: linkedGoogleEmail || null,
               phone: cleanPhone,
               updated_at: now
             }, { onConflict: "id" }).catch(()=>{});
           }
+
+          try {
+            await sb.from("phones").delete().in("uid", aliasList).neq("phone", cleanPhone);
+            if(linkedGoogleEmail && !String(linkedGoogleEmail).startsWith("wa_")){
+              await sb.from("phones").delete().eq("email", String(linkedGoogleEmail).toLowerCase().trim()).neq("phone", cleanPhone);
+            }
+          } catch(e){}
 
           await sb.from("phones").upsert({
             phone: cleanPhone,
@@ -20048,6 +20757,16 @@ window.confirmWhatsAppOtp = async function(){
 
         if(typeof assignMemberNumber === 'function' && !myProfile.member_no){
           assignMemberNumber(loggedInUser).catch(()=>{});
+        }
+
+        if(typeof window.claimPendingPhonePostsAndStores === 'function'){
+          await window.claimPendingPhonePostsAndStores(cleanPhone, origUid, {
+            name: finalName,
+            username: finalUsername || "",
+            memberNo: finalMemberNo,
+            storeId: finalStoreId
+          });
+          if(typeof renderPosts === 'function') renderPosts();
         }
       } catch(postErr) {
         console.warn("Post-login setup notice:", postErr);
@@ -21252,7 +21971,7 @@ const DEFAULT_ABDO_CANONICAL_WALLET_UID = "NrYY8We8VDgBiEk98bbxvkyfq2N2";
 
 let _userWalletBalance = 0;
 let _walletUnsub = null;
-let _userPayOrderUnavailable = true; // Supabase RPC admin_deposit_wallet يعمل بسرعة ذرية مباشرة
+let _userPayOrderUnavailable = false; // استخدام user_pay_order الذري أولاً مع التحقق من الرصيد
 let _admWalActiveTab = "cards";
 let _admAllCards = [];
 let _admAllLedger = [];
@@ -21508,20 +22227,13 @@ export async function resolveUserWalletState(uid, meta = {}) {
     return { balance: chosenBal, updatedAt: chosenTs, targetUid: abdoCanon, candUids };
   }
 
-  // لباقي المستخدمين: إعطاء الأولوية للمحفظة الموجبة حتى لا يطغى صف 0.00 قديم على الرصيد الفعلي
-  const positiveRows = foundRows.filter(r => r.balance > 0);
-  if (positiveRows.length > 0) {
-    const masterPos = primaryUid ? positiveRows.find(r => r.uid === primaryUid) : null;
-    positiveRows.sort((a, b) => b.updatedAt - a.updatedAt);
-    const chosen = (positiveRows.length === 1) ? positiveRows[0] : (positiveRows[0] || masterPos);
-    return { balance: chosen.balance, updatedAt: chosen.updatedAt, targetUid: chosen.uid, candUids };
-  }
-
+  // لباقي المستخدمين: اعتماد أحدث صف زمنياً (حتى لو كان رصيده 0.00) لمنع عودة أي رصيد قديم متروك بعد الصرف أو التحويل
   if (foundRows.length > 0) {
-    const masterZero = primaryUid ? foundRows.find(r => r.uid === primaryUid) : null;
     foundRows.sort((a, b) => b.updatedAt - a.updatedAt);
-    const chosen = masterZero || foundRows[0];
-    return { balance: chosen.balance, updatedAt: chosen.updatedAt, targetUid: primaryUid || chosen.uid, candUids };
+    const latestRow = foundRows[0];
+    const masterRow = primaryUid ? foundRows.find(r => r.uid === primaryUid) : null;
+    const chosen = (masterRow && masterRow.updatedAt >= latestRow.updatedAt) ? masterRow : latestRow;
+    return { balance: chosen.balance, updatedAt: chosen.updatedAt, targetUid: chosen.uid, candUids };
   }
 
   return { balance: 0.00, updatedAt: Date.now(), targetUid: canonicalFallbackUid, candUids };
@@ -25122,6 +25834,11 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
   }
 
+  if(String(sellerUid).startsWith("pending_phone_") || String(sellerUid).startsWith("admin_client_")){
+    showToast("ℹ️ صاحب الإعلان لم يفعّل حسابه في المنصة بعد — تواصل معه مباشرة عبر واتساب أو الاتصال الهاتفي", "info", 4500);
+    return;
+  }
+
   if(canonicalMyUid === canonicalSellerUid){
 
     showToast("هذا إعلانك أو متجرك، لا يمكنك مراسلة نفسك!", "info");
@@ -26973,9 +27690,11 @@ window.openEditProfileScreen = () => {
   if(myUserInput) myUserInput.value = isAbdoMe ? "abd" : rawUser;
 
   const myPhoneInput = document.getElementById("myPhone");
-  let pVal = (myProfile && myProfile.phone) || cachedProf.phone || (me.email && me.email.startsWith("wa_") ? me.email.replace("wa_", "").replace("@tasawuq.ly", "") : "");
+  const waFallbackPhone = (me.email && me.email.toLowerCase().startsWith("wa_")) ? me.email.split("@")[0].replace(/^wa_/i, "").replace(/[^0-9]/g, "") : "";
+  let pVal = (myProfile && myProfile.phone) || cachedProf.phone || waFallbackPhone || "";
   if(!isAbdoMe && pVal.includes("928476784")) pVal = "";
   if(myPhoneInput) myPhoneInput.value = pVal ? (typeof formatCallPhone === 'function' ? formatCallPhone(pVal) : pVal) : "";
+  if(typeof updateAccountPhoneUI === 'function') updateAccountPhoneUI();
 
   const myEmailInput = document.getElementById("myEmailInput");
   let emVal = (myProfile && myProfile.email) || (me.email && !me.email.startsWith("wa_") && !me.email.endsWith("@tasawuq.ly") ? me.email : "") || cachedProf.email || "";
@@ -27361,7 +28080,7 @@ window.saveAllProfileData = async () => {
   const cleanOldPhone = oldPhone ? normalizePhone(oldPhone) : "";
   let phoneChangeRequested = false;
 
-  if (cleanRawPhone && cleanRawPhone.length >= 8 && cleanRawPhone !== cleanOldPhone) {
+  if (rawPhone && cleanRawPhone !== cleanOldPhone) {
     phoneChangeRequested = true;
   }
 
@@ -27394,7 +28113,7 @@ window.saveAllProfileData = async () => {
   }
 
   if (phoneChangeRequested && typeof window.saveMyPhone === "function") {
-    await window.saveMyPhone();
+    await window.saveMyPhone(rawPhone);
   }
 
 };
@@ -29045,13 +29764,54 @@ window.closeIosInstallModal = closeIosInstallModal;
 deleteCountdownTimer = null;
 deleteCountdownSeconds = 10;
 
-export function openDeleteAccountSafetyModal() {
+async function verifyWalletZeroBeforeDeletion(uid) {
+  if (!uid) return { ok: false, error: "يرجى تسجيل الدخول أولاً" };
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return { ok: false, error: "⚠️ يرجى الاتصال بالإنترنت للتحقق من رصيد المحفظة قبل حذف الحساب" };
+  }
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  if (!sb) {
+    return { ok: false, error: "⚠️ تعذر الاتصال بالخادم للتحقق من رصيد المحفظة، أعد المحاولة لاحقاً" };
+  }
+  try {
+    const wState = await resolveUserWalletState(uid);
+    const candList = Array.from(new Set([...(wState.candUids || []), uid, wState.targetUid].filter(Boolean)));
+    const { error: netErr } = await sb.from("feedback").select("id").in("id", candList.map(u => "wallet_" + u)).limit(1);
+    if (netErr) {
+      return { ok: false, error: "⚠️ تعذر التحقق من رصيد المحفظة من الخادم، يرجى المحاولة مجدداً" };
+    }
+    const bal = Math.max(0, Math.round(Number(wState.balance || 0) * 100) / 100);
+    if (bal > 0) {
+      return {
+        ok: false,
+        hasBalance: true,
+        balance: bal,
+        error: `⛔ لا يمكن حذف الحساب حالياً لأن محفظتك تحتوي على رصيد (${bal.toFixed(2)} د.ل). يجب تصفير محفظتك أولاً إلى 0.00 د.ل قبل الحذف.`
+      };
+    }
+    return { ok: true, balance: 0 };
+  } catch (err) {
+    return { ok: false, error: "⚠️ تعذر التحقق من رصيد المحفظة، يرجى المحاولة مجدداً" };
+  }
+}
+
+export async function openDeleteAccountSafetyModal() {
   if (!auth.currentUser) {
     showToast("يرجى تسجيل الدخول أولاً", "warn");
     return;
   }
+  if (deleteCountdownTimer) {
+    clearInterval(deleteCountdownTimer);
+    deleteCountdownTimer = null;
+  }
+
   const modal = document.getElementById('deleteAccountSafetyModal');
   if (!modal) {
+    const chkDirect = await verifyWalletZeroBeforeDeletion(auth.currentUser.uid);
+    if (!chkDirect.ok) {
+      showToast(chkDirect.error, "error", 6000);
+      return;
+    }
     if (!confirm("⚠️ هل أنت متأكد تماماً من رغبتك في حذف حسابك نهائياً؟")) return;
     executeAccountDeletion();
     return;
@@ -29059,12 +29819,47 @@ export function openDeleteAccountSafetyModal() {
   modal.classList.remove('hidden');
 
   const btn = document.getElementById('btnFinalConfirmDelete');
-  const numEl = document.getElementById('deleteCountdownNum');
   const timerBox = document.getElementById('deleteSafetyTimerBox');
   const timerText = document.getElementById('deleteSafetyTimerText');
 
+  if (timerBox) {
+    timerBox.style.background = '#fef2f2';
+    timerBox.style.borderColor = '#fca5a5';
+  }
+  if (timerText) {
+    timerText.innerHTML = '⏳ جاري التحقق من رصيد المحفظة...';
+  }
+  if (btn) {
+    btn.disabled = true;
+    btn.style.background = '#94a3b8';
+    btn.style.cursor = 'not-allowed';
+    btn.style.boxShadow = 'none';
+    btn.innerHTML = '⏳ جاري التحقق من المحفظة...';
+  }
+
+  const chk = await verifyWalletZeroBeforeDeletion(auth.currentUser.uid);
+  if (!chk.ok) {
+    if (timerBox) {
+      timerBox.style.background = '#fff1f2';
+      timerBox.style.borderColor = '#ef4444';
+    }
+    if (timerText) {
+      timerText.innerHTML = `<span style="color:#dc2626;font-weight:900;line-height:1.6">${escapeHtml(chk.error)}</span>`;
+    }
+    if (btn) {
+      btn.disabled = true;
+      btn.style.background = '#94a3b8';
+      btn.style.cursor = 'not-allowed';
+      btn.style.boxShadow = 'none';
+      btn.innerHTML = chk.hasBalance
+        ? `🔒 يجب تصفير المحفظة أولاً (${chk.balance.toFixed(2)} د.ل)`
+        : '🔒 تعذر التحقق من المحفظة';
+    }
+    showToast(chk.error, "error", 6000);
+    return;
+  }
+
   deleteCountdownSeconds = 10;
-  if (numEl) numEl.textContent = '10';
   if (timerBox) {
     timerBox.style.background = '#fef2f2';
     timerBox.style.borderColor = '#fca5a5';
@@ -29080,8 +29875,6 @@ export function openDeleteAccountSafetyModal() {
     btn.style.boxShadow = 'none';
     btn.innerHTML = '⏳ يرجى الانتظار (10 ثوانٍ)...';
   }
-
-  if (deleteCountdownTimer) clearInterval(deleteCountdownTimer);
 
   deleteCountdownTimer = setInterval(() => {
     deleteCountdownSeconds--;
@@ -29132,6 +29925,27 @@ export async function executeAccountDeletion() {
     showToast("يرجى تسجيل الدخول أولاً لتتمكن من حذف الحساب", "warn");
     return;
   }
+
+  // 🛡️ حماية صارمة: فحص تصفير المحفظة مرة ثانية قبل تنفيذ أي حذف في قاعدة البيانات
+  const chkFinal = await verifyWalletZeroBeforeDeletion(myUid || (user && user.uid));
+  if (!chkFinal.ok) {
+    const timerText = document.getElementById('deleteSafetyTimerText');
+    const timerBox = document.getElementById('deleteSafetyTimerBox');
+    const btnLock = document.getElementById('btnFinalConfirmDelete');
+    if (timerBox) { timerBox.style.background = '#fff1f2'; timerBox.style.borderColor = '#ef4444'; }
+    if (timerText) { timerText.innerHTML = `<span style="color:#dc2626;font-weight:900">${escapeHtml(chkFinal.error)}</span>`; }
+    if (btnLock) {
+      btnLock.disabled = true;
+      btnLock.style.background = '#94a3b8';
+      btnLock.style.cursor = 'not-allowed';
+      btnLock.innerHTML = chkFinal.hasBalance
+        ? `🔒 يجب تصفير المحفظة أولاً (${chkFinal.balance.toFixed(2)} د.ل)`
+        : '🔒 تعذر التحقق من المحفظة';
+    }
+    showToast(chkFinal.error, "error", 6000);
+    return;
+  }
+
   const btn = document.getElementById('btnFinalConfirmDelete');
   if (btn) {
     btn.disabled = true;
@@ -29170,6 +29984,12 @@ export async function executeAccountDeletion() {
       }
       if(candUids.length > 0){
         await sb.from("phones").delete().in("uid", candUids).catch(() => {});
+      }
+      const realDelEmail = (user && user.email && !user.email.startsWith("wa_") && !user.email.endsWith("@tasawuq.ly"))
+        ? user.email.toLowerCase().trim()
+        : ((prof && prof.email && !String(prof.email).startsWith("wa_") && !String(prof.email).endsWith("@tasawuq.ly")) ? String(prof.email).toLowerCase().trim() : "");
+      if(realDelEmail){
+        await sb.from("phones").delete().eq("email", realDelEmail).catch(() => {});
       }
 
       // ب) حذف الملف الشخصي profiles بالمعرفات ورقم الهاتف
