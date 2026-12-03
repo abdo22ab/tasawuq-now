@@ -280,20 +280,13 @@ export async function resolveUserWalletState(uid, meta = {}) {
     return { balance: 0.00, updatedAt: Date.now(), targetUid: abdoCanon, candUids };
   }
 
-  // لباقي المستخدمين: إعطاء الأولوية للمحفظة الموجبة حتى لا يطغى صف 0.00 قديم على الرصيد الفعلي
-  const positiveRows = foundRows.filter(r => r.balance > 0);
-  if (positiveRows.length > 0) {
-    const masterPos = primaryUid ? positiveRows.find(r => r.uid === primaryUid) : null;
-    positiveRows.sort((a, b) => b.updatedAt - a.updatedAt);
-    const chosen = (positiveRows.length === 1) ? positiveRows[0] : (positiveRows[0] || masterPos);
-    return { balance: chosen.balance, updatedAt: chosen.updatedAt, targetUid: chosen.uid, candUids };
-  }
-
+  // لباقي المستخدمين: اعتماد أحدث صف زمنياً (حتى لو كان رصيده 0.00) لمنع عودة أي رصيد قديم متروك بعد الصرف أو التحويل
   if (foundRows.length > 0) {
-    const masterZero = primaryUid ? foundRows.find(r => r.uid === primaryUid) : null;
     foundRows.sort((a, b) => b.updatedAt - a.updatedAt);
-    const chosen = masterZero || foundRows[0];
-    return { balance: chosen.balance, updatedAt: chosen.updatedAt, targetUid: primaryUid || chosen.uid, candUids };
+    const latestRow = foundRows[0];
+    const masterRow = primaryUid ? foundRows.find(r => r.uid === primaryUid) : null;
+    const chosen = (masterRow && masterRow.updatedAt >= latestRow.updatedAt) ? masterRow : latestRow;
+    return { balance: chosen.balance, updatedAt: chosen.updatedAt, targetUid: chosen.uid, candUids };
   }
 
   return { balance: 0.00, updatedAt: Date.now(), targetUid: canonicalFallbackUid, candUids };
