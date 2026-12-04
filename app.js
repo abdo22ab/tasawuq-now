@@ -25394,11 +25394,123 @@ window._chatSelectMode = false;
 
 window._selectedChatMsgIds = new Set();
 
+window._chatReplyingTo = null;
+
 let _chatLongPressTimer = null;
 
 let _chatTouchStartX = 0;
 
 let _chatTouchStartY = 0;
+
+function _parseReplyPrefix(rawText){
+  const str = String(rawText || "");
+  const m = str.match(/^\[REPLY:([^|\]]*)\|([^|\]]*)\|([^\]]*)\]\r?\n([\s\S]*)$/);
+  if(!m) return { reply: null, body: str };
+  return {
+    reply: {
+      id: (m[1] || "").trim(),
+      sender: (m[2] || "").trim() || "رسالة",
+      snippet: (m[3] || "").trim()
+    },
+    body: m[4] || ""
+  };
+}
+
+function _getMessagePreviewLabel(rawText){
+  const { body } = _parseReplyPrefix(rawText);
+  const t = String(body || "").trim();
+  if(!t) return "";
+  if(t.startsWith("[CALL_SIGNAL:")) return "📞 مكالمة صوتية";
+  if(t.startsWith("[صورة] ")){
+    const nl = t.indexOf("\n");
+    const cap = nl >= 0 ? t.slice(nl + 1).trim() : "";
+    return cap ? `🖼️ ${cap}` : "🖼️ صورة";
+  }
+  if(t.startsWith("[ملف:")){
+    const endB = t.indexOf("] ");
+    const name = endB > 5 ? t.slice(5, endB).split("|")[0] : "ملف";
+    return `📎 ${name}`;
+  }
+  if(t.startsWith("[فيديو] ")) return "🎬 فيديو";
+  if(t.startsWith("[صوت:")) return "🎙️ رسالة صوتية";
+  return t.length > 80 ? t.slice(0, 77) + "..." : t;
+}
+
+function _renderReplyQuoteHtml(replyObj){
+  if(!replyObj) return "";
+  return `<div class="chatReplyQuote" onclick="event.stopPropagation();if(window._chatSelectMode)return;jumpToChatMessage('${escapeHtml(replyObj.id || '')}')"><div class="chatReplyQuoteSender">${escapeHtml(replyObj.sender || 'رسالة')}</div><div class="chatReplyQuoteText">${escapeHtml(replyObj.snippet || 'رسالة')}</div></div>`;
+}
+
+function _attachActiveReplyToPayload(rawBody){
+  const r = window._chatReplyingTo;
+  if(!r) return { fullText: rawBody, replyObj: null };
+  const cleanField = (s, maxLen) => String(s || "").replace(/[|\[\]\r\n]+/g, " ").trim().slice(0, maxLen);
+  const rId = cleanField(r.id || "", 48);
+  const rSender = cleanField(r.sender || "رسالة", 36) || "رسالة";
+  const rSnippet = cleanField(r.snippet || "رسالة", 85) || "رسالة";
+  const fullText = `[REPLY:${rId}|${rSender}|${rSnippet}]\n${rawBody}`;
+  cancelChatReply();
+  return { fullText, replyObj: { id: rId, sender: rSender, snippet: rSnippet } };
+}
+
+export function startChatReply(bubble){
+  if(!bubble) return;
+  const msgId = bubble.getAttribute("data-msg-id") || "";
+  const raw = bubble.getAttribute("data-msg-text") || "";
+  let snippet = _getMessagePreviewLabel(raw);
+  if(!snippet){
+    snippet = bubble.innerText.replace(/✓✓|\d{1,2}:\d{2}\s*(ص|م)/g, "").trim().slice(0, 80);
+  }
+  const sender = bubble.classList.contains("outgoing")
+    ? "أنت"
+    : ((window._activeChat && window._activeChat.targetName) || "الطرف الآخر");
+  window._chatReplyingTo = { id: msgId, sender, snippet: snippet || "رسالة" };
+  const bar = document.getElementById("chatReplyPreviewBar");
+  const sEl = document.getElementById("chatReplyPreviewSender");
+  const tEl = document.getElementById("chatReplyPreviewText");
+  if(sEl) sEl.textContent = "الرد على " + sender;
+  if(tEl) tEl.textContent = window._chatReplyingTo.snippet;
+  if(bar) bar.classList.remove("hidden");
+  const inp = document.getElementById("chatMessageInput");
+  if(inp) setTimeout(() => inp.focus(), 40);
+}
+window.startChatReply = startChatReply;
+
+export function cancelChatReply(){
+  window._chatReplyingTo = null;
+  const bar = document.getElementById("chatReplyPreviewBar");
+  if(bar) bar.classList.add("hidden");
+}
+window.cancelChatReply = cancelChatReply;
+
+export function replyToSelectedChatMessage(){
+  const ids = Array.from(window._selectedChatMsgIds || []);
+  if(ids.length !== 1){
+    showToast("اختر رسالة واحدة للرد عليها", "info", 1600);
+    return;
+  }
+  const box = document.getElementById("chatMessagesBox");
+  const bubble = box ? box.querySelector(`[data-msg-id="${ids[0]}"]`) : null;
+  cancelChatSelection();
+  if(bubble) startChatReply(bubble);
+}
+window.replyToSelectedChatMessage = replyToSelectedChatMessage;
+
+export function jumpToChatMessage(msgId){
+  if(!msgId) return;
+  const box = document.getElementById("chatMessagesBox");
+  const target = box ? box.querySelector(`[data-msg-id="${msgId}"]`) : null;
+  if(!target){
+    showToast("الرسالة الأصلية غير ظاهرة في السجل الحالي", "info", 1600);
+    return;
+  }
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.classList.remove("chatBubbleHighlight");
+  void target.offsetWidth;
+  target.classList.add("chatBubbleHighlight");
+  setTimeout(() => target.classList.remove("chatBubbleHighlight"), 1500);
+}
+window.jumpToChatMessage = jumpToChatMessage;
 
 function _attachBubbleEvents(bubble){
 
@@ -25406,8 +25518,19 @@ function _attachBubbleEvents(bubble){
 
   bubble._eventsAttached = true;
 
-  // 1) لمس مطول للشاشات التي تعمل باللمس (موبايل وتابلت)
+  let _swipeMode = null;
+  let _swipeTriggered = false;
+  let _swipeIcon = null;
 
+  const _cleanupSwipe = () => {
+    bubble.classList.remove("swiping", "swipeReady");
+    bubble.style.transform = "";
+    if(_swipeIcon && _swipeIcon.parentNode) _swipeIcon.remove();
+    _swipeIcon = null;
+    _swipeMode = null;
+  };
+
+  // 1) لمس مطول + السحب الأفقي للرد (Swipe to Reply)
   bubble.addEventListener('touchstart', (e) => {
 
     if(!e.touches || e.touches.length > 1) return;
@@ -25416,7 +25539,12 @@ function _attachBubbleEvents(bubble){
 
     _chatTouchStartY = e.touches[0].clientY;
 
+    _swipeMode = null;
+    _swipeTriggered = false;
+
     _chatLongPressTimer = setTimeout(() => {
+
+      if(_swipeMode === 'h') return;
 
       if(navigator.vibrate) try{ navigator.vibrate(40); }catch(v){}
 
@@ -25436,18 +25564,50 @@ function _attachBubbleEvents(bubble){
 
   bubble.addEventListener('touchmove', (e) => {
 
-    if(!_chatLongPressTimer) return;
+    if(!e.touches || !e.touches.length) return;
 
-    const dx = Math.abs(e.touches[0].clientX - _chatTouchStartX);
+    const rawDx = e.touches[0].clientX - _chatTouchStartX;
 
-    const dy = Math.abs(e.touches[0].clientY - _chatTouchStartY);
+    const rawDy = e.touches[0].clientY - _chatTouchStartY;
 
-    if(dx > 10 || dy > 10){
+    const absDx = Math.abs(rawDx);
+
+    const absDy = Math.abs(rawDy);
+
+    if(_chatLongPressTimer && (absDx > 10 || absDy > 10)){
 
       clearTimeout(_chatLongPressTimer);
 
       _chatLongPressTimer = null;
 
+    }
+
+    if(window._chatSelectMode) return;
+
+    if(_swipeMode === null && (absDx > 12 || absDy > 12)){
+      _swipeMode = (absDx > absDy * 1.35) ? 'h' : 'v';
+    }
+
+    if(_swipeMode === 'h'){
+      const clampedDx = Math.max(-64, Math.min(64, rawDx));
+      bubble.classList.add("swiping");
+      bubble.style.transform = `translateX(${clampedDx}px)`;
+      if(!_swipeIcon){
+        _swipeIcon = document.createElement("span");
+        _swipeIcon.className = "chatSwipeReplyIcon";
+        _swipeIcon.textContent = "↩️";
+        bubble.appendChild(_swipeIcon);
+      }
+      if(Math.abs(clampedDx) >= 44){
+        bubble.classList.add("swipeReady");
+        if(!_swipeTriggered){
+          _swipeTriggered = true;
+          if(navigator.vibrate) try{ navigator.vibrate(22); }catch(v){}
+        }
+      } else {
+        bubble.classList.remove("swipeReady");
+        _swipeTriggered = false;
+      }
     }
 
   }, { passive: true });
@@ -25462,6 +25622,10 @@ function _attachBubbleEvents(bubble){
 
     }
 
+    const shouldReply = _swipeTriggered && !window._chatSelectMode;
+    _cleanupSwipe();
+    if(shouldReply) startChatReply(bubble);
+
   });
 
   bubble.addEventListener('touchcancel', () => {
@@ -25473,6 +25637,9 @@ function _attachBubbleEvents(bubble){
       _chatLongPressTimer = null;
 
     }
+
+    _swipeTriggered = false;
+    _cleanupSwipe();
 
   });
 
@@ -25560,7 +25727,7 @@ export async function copySelectedChatMessages(){
   ids.forEach(id => {
     const bubble = box ? box.querySelector(`[data-msg-id="${id}"]`) : null;
     if(!bubble) return;
-    let raw = bubble.getAttribute("data-msg-text") || "";
+    let raw = _parseReplyPrefix(bubble.getAttribute("data-msg-text") || "").body;
     if(raw.startsWith("[صورة] ")) raw = raw.replace("[صورة] ", "").trim();
     else if(raw.startsWith("[ملف:")){
       const parts = raw.split("] ");
@@ -25761,6 +25928,10 @@ function _updateSelectionBarUI(){
 
   const btnCopy = document.getElementById("btnCopySelectedMsgs");
 
+  const btnReply = document.getElementById("btnReplySelectedMsg");
+
+  const moreReply = document.getElementById("chatMoreReplyItem");
+
   const moreCopy = document.getElementById("chatMoreCopyItem");
 
   const moreDel = document.getElementById("chatMoreDeleteItem");
@@ -25769,6 +25940,12 @@ function _updateSelectionBarUI(){
 
     countEl.textContent = count === 0 ? "اختر رسالة" : `${count} محدد`;
 
+  }
+
+  if(btnReply){
+    btnReply.style.display = count === 1 ? "inline-flex" : "none";
+    btnReply.style.opacity = count === 1 ? "1" : "0.45";
+    btnReply.style.pointerEvents = count === 1 ? "auto" : "none";
   }
 
   if(btnCopy){
@@ -25788,6 +25965,8 @@ function _updateSelectionBarUI(){
     btnDelete.innerHTML = count > 0 ? `<span>🗑️</span><span>حذف (${count})</span>` : `<span>🗑️</span><span>حذف</span>`;
 
   }
+
+  if(moreReply) moreReply.classList.toggle("hidden", count !== 1);
 
   if(moreCopy) moreCopy.classList.toggle("hidden", count === 0);
 
@@ -26345,11 +26524,15 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
   div.setAttribute("data-msg-text", normText);
 
-  let bodyHtml = escapeHtml(m.text || '');
+  const parsedMsg = _parseReplyPrefix(m.text || '');
+  const msgBodyText = parsedMsg.body;
+  const quoteHtml = _renderReplyQuoteHtml(parsedMsg.reply);
 
-  if(m.text && m.text.startsWith("[CALL_SIGNAL:")){ bodyHtml = '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-weight:900;color:var(--text)"><span style="font-size:20px">📞</span><span>مكالمة صوتية مباشرة</span></div>'; } else if(m.text && m.text.startsWith("[صورة] ")){
+  let bodyHtml = escapeHtml(msgBodyText);
 
-    const rawAfter = m.text.slice(7);
+  if(msgBodyText && msgBodyText.startsWith("[CALL_SIGNAL:")){ bodyHtml = '<div style="display:flex;align-items:center;gap:8px;padding:4px 0;font-weight:900;color:var(--text)"><span style="font-size:20px">📞</span><span>مكالمة صوتية مباشرة</span></div>'; } else if(msgBodyText && msgBodyText.startsWith("[صورة] ")){
+
+    const rawAfter = msgBodyText.slice(7);
     const nlIdx = rawAfter.indexOf("\n");
     const imgUrl = (nlIdx >= 0 ? rawAfter.slice(0, nlIdx) : rawAfter).trim();
     const imgCaption = nlIdx >= 0 ? rawAfter.slice(nlIdx + 1).trim() : "";
@@ -26365,34 +26548,34 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
     } else {
 
-      bodyHtml = escapeHtml(m.text || '');
+      bodyHtml = escapeHtml(msgBodyText);
 
     }
 
-  } else if(m.text && m.text.startsWith("[ملف:")){
+  } else if(msgBodyText && msgBodyText.startsWith("[ملف:")){
 
-    const endBracket = m.text.indexOf("] ");
+    const endBracket = msgBodyText.indexOf("] ");
     if(endBracket > 5){
-      const meta = m.text.slice(5, endBracket).split("|");
+      const meta = msgBodyText.slice(5, endBracket).split("|");
       const fileName = meta[0] || "ملف مرفق";
       const fileSize = meta[1] || "";
-      const fileUrl = m.text.slice(endBracket + 2).trim();
+      const fileUrl = msgBodyText.slice(endBracket + 2).trim();
       const isSafeFile = /^(https?:\/\/|\/|data:)/i.test(fileUrl);
       if(isSafeFile){
         bodyHtml = `<a class="chatFileCard" href="${escapeHtml(fileUrl)}" download="${escapeHtml(fileName)}" target="_blank" rel="noopener noreferrer" onclick="if(window._chatSelectMode){event.preventDefault();}"><span style="font-size:24px;flex-shrink:0">📄</span><div style="flex:1;min-width:0"><div style="font-weight:800;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(fileName)}</div>${fileSize ? `<div style="font-size:10.5px;opacity:0.78">${escapeHtml(fileSize)}</div>` : ''}</div><span style="font-size:13px;font-weight:900;flex-shrink:0">⬇️</span></a>`;
       }
     }
 
-  } else if(m.text && m.text.startsWith("[فيديو] ")){
+  } else if(msgBodyText && msgBodyText.startsWith("[فيديو] ")){
 
-    const vidUrl = m.text.replace("[فيديو] ", "").trim();
+    const vidUrl = msgBodyText.replace("[فيديو] ", "").trim();
     if(/^(https?:\/\/|\/|data:video\/)/i.test(vidUrl)){
       bodyHtml = `<video controls preload="metadata" playsinline style="max-width:230px;max-height:240px;border-radius:12px;display:block;background:#000"><source src="${escapeHtml(vidUrl)}"></video>`;
     }
 
-  } else if(m.text && m.text.startsWith("[صوت:")){
+  } else if(msgBodyText && msgBodyText.startsWith("[صوت:")){
 
-    const parts = m.text.split("] ");
+    const parts = msgBodyText.split("] ");
 
     const audioSrc = parts.slice(1).join("] ").trim();
 
@@ -26418,7 +26601,7 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
     } else {
 
-      bodyHtml = escapeHtml(m.text || '');
+      bodyHtml = escapeHtml(msgBodyText);
 
     }
 
@@ -26446,7 +26629,7 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
   }
 
-  div.innerHTML = `${bodyHtml}<div class="chatTime">${checkHtml}${timeStr}</div>`;
+  div.innerHTML = `${quoteHtml}${bodyHtml}<div class="chatTime">${checkHtml}${timeStr}</div>`;
 
   _attachBubbleEvents(div);
 
@@ -26758,6 +26941,11 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
   window._chatTargetUid = sellerUid;
   window._activeChat = { convId, targetUid: sellerUid, targetName, targetPhone, postId: postId || null, storeId: storeId || null, isSeller: isCurrentUserSeller };
+  window._chatTargetTyping = false;
+  window._chatRoomOnline = false;
+  if(typeof cancelChatReply === 'function') cancelChatReply();
+  if(typeof _updateChatHeaderStatus === 'function') _updateChatHeaderStatus();
+  if(typeof _refreshTargetOnlineStatus === 'function') _refreshTargetOnlineStatus(sellerUid);
 
   const callBtn = document.getElementById("chatHeaderCallBtn");
 
@@ -27048,11 +27236,43 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     } catch(e){}
   };
 
+  let _typingExpireTimer = null;
+
   _chatChannel = sb
-    .channel("chat_room:" + convId)
+    .channel("chat_room:" + convId, { config: { presence: { key: canonicalMyUid } } })
     .on("broadcast", { event: "new_msg" }, payload => {
       // ⚡ استلام فوري لحظي عبر الـ WebSocket في أجزاء من الثانية (Sub-50ms)!
       if (payload && payload.payload) _handleIncomingMsg(payload.payload, true);
+    })
+    .on("broadcast", { event: "typing" }, payload => {
+      const p = payload && payload.payload;
+      if (!p || !window._activeChat || window._activeChat.convId !== convId) return;
+      if (myCandUids.includes(p.uid)) return;
+      if (_typingExpireTimer) { clearTimeout(_typingExpireTimer); _typingExpireTimer = null; }
+      window._chatTargetTyping = !!p.isTyping;
+      if (window._chatTargetTyping) {
+        _typingExpireTimer = setTimeout(() => {
+          window._chatTargetTyping = false;
+          if (typeof _updateChatHeaderStatus === 'function') _updateChatHeaderStatus();
+        }, 3500);
+      }
+      if (typeof _updateChatHeaderStatus === 'function') _updateChatHeaderStatus();
+    })
+    .on("presence", { event: "sync" }, () => {
+      try {
+        const st = _chatChannel ? _chatChannel.presenceState() : {};
+        let foundTarget = false;
+        Object.keys(st || {}).forEach(k => {
+          const entries = st[k] || [];
+          entries.forEach(entry => {
+            const cList = Array.isArray(entry.candUids) ? entry.candUids : [entry.uid || k];
+            if (cList.some(u => targetCandUids.includes(u))) foundTarget = true;
+          });
+        });
+        window._chatRoomOnline = foundTarget;
+        if (foundTarget) window._lastSeenCache && window._lastSeenCache.set(canonicalSellerUid, Date.now());
+        if (typeof _updateChatHeaderStatus === 'function') _updateChatHeaderStatus();
+      } catch(e) {}
     })
     .on("postgres_changes",
       { event: "INSERT", schema: "public", table: "chat_messages" },
@@ -27136,7 +27356,13 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
       })
 
-    .subscribe();
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED" && _chatChannel) {
+        try {
+          _chatChannel.track({ uid: canonicalMyUid, candUids: myCandUids, online_at: Date.now() });
+        } catch(e) {}
+      }
+    });
 
     // ⚡ فحص احتياطي لحظي فائق السرعة كل ثانية واحدة لضمان عدم تأخر أي رسالة
   let _lastKnownMsgTs = Date.now() - 60000;
@@ -27181,8 +27407,11 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
         if(hasNew) box.scrollTop = box.scrollHeight;
       }
 
-      // 2. فحص قراءة الطرف الآخر كل 3 دورات
+      // 2. فحص قراءة الطرف الآخر كل 3 دورات وتحديث حالة الاتصال كل 10 ثوانٍ
       _lastReadCheckCounter++;
+      if(_lastReadCheckCounter % 10 === 0 && window._activeChat && window._activeChat.targetUid){
+        if(typeof _refreshTargetOnlineStatus === 'function') _refreshTargetOnlineStatus(window._activeChat.targetUid);
+      }
       if(_lastReadCheckCounter % 3 === 0 && window._activeChat && window._activeChat.targetUid){
         const { data: convCheck } = await sb.from("chat_conversations").select("store_context").eq("conv_id", convId).maybeSingle();
         if(convCheck && convCheck.store_context && convCheck.store_context.read_by){
@@ -27241,6 +27470,16 @@ export async function sendUserChatMessage(){
 
   const convId = activeChat.convId || chatConvId(canonicalMyUid, canonicalTargetUid);
 
+  const { fullText, replyObj } = _attachActiveReplyToPayload(text);
+  const quoteHtml = _renderReplyQuoteHtml(replyObj);
+
+  // إيقاف مؤشر الكتابة فور الإرسال
+  try {
+    if (window._chatTypingIdleTimer) { clearTimeout(window._chatTypingIdleTimer); window._chatTypingIdleTimer = null; }
+    window._lastTypingSentAt = 0;
+    if (_chatChannel) _chatChannel.send({ type: "broadcast", event: "typing", payload: { uid: canonicalMyUid, convId, isTyping: false } });
+  } catch(e){}
+
   // 🚀 تصعيد المحادثة فورياً لأول القائمة مثل واتساب وإنستغرام
   _onConversationUpdated({
     conv_id: convId,
@@ -27276,13 +27515,13 @@ export async function sendUserChatMessage(){
     tempBubble.className = "chatBubble outgoing";
 
     tempBubble.setAttribute("data-temp", "1");
-    tempBubble.setAttribute("data-msg-text", text.trim());
+    tempBubble.setAttribute("data-msg-text", fullText.trim());
     tempBubble.setAttribute("data-created-at", String(now));
     tempBubble.setAttribute("data-sender-uid", canonicalMyUid);
 
     tempBubble.style.opacity = ".92";
 
-    tempBubble.innerHTML = `${escapeHtml(text)}<div class="chatTime"><span class="chatCheck sent" style="opacity:0.6">✓</span>جارٍ الإرسال...</div>`;
+    tempBubble.innerHTML = `${quoteHtml}${escapeHtml(text)}<div class="chatTime"><span class="chatCheck sent" style="opacity:0.6">✓</span>جارٍ الإرسال...</div>`;
 
     box.appendChild(tempBubble);
 
@@ -27306,7 +27545,7 @@ export async function sendUserChatMessage(){
 
       receiver_uid: canonicalTargetUid,
 
-      text: text,
+      text: fullText,
 
       post_id: activeChat.postId,
 
@@ -27500,9 +27739,20 @@ export function closeUserChat(skipHistory){
 export function closeUserChatDirect(){
 
   cancelChatSelection();
+  if(typeof cancelChatReply === 'function') cancelChatReply();
   if(typeof closeChatMoreMenu === 'function') closeChatMoreMenu();
   if(typeof closeChatPlusMenu === 'function') closeChatPlusMenu();
   if(typeof closeChatPhotoPreviewModal === 'function') closeChatPhotoPreviewModal();
+
+  try {
+    if (window._chatTypingIdleTimer) { clearTimeout(window._chatTypingIdleTimer); window._chatTypingIdleTimer = null; }
+    if (_chatChannel && window._activeChat && auth && auth.currentUser) {
+      const canonicalMyUid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(auth.currentUser.uid) : auth.currentUser.uid;
+      _chatChannel.send({ type: "broadcast", event: "typing", payload: { uid: canonicalMyUid, convId: window._activeChat.convId, isTyping: false } });
+    }
+  } catch(e){}
+  window._chatTargetTyping = false;
+  window._chatRoomOnline = false;
 
   const chatOverlay = document.getElementById("userChatOverlay");
 
@@ -27877,7 +28127,9 @@ export async function openInbox(skipHistory){
 
       const tagHtml = postTag || storeTag;
 
-      const lastSeenTxt = c.last_message || '';
+      const lastSeenTxt = _getMessagePreviewLabel(c.last_message || '') || (c.last_message || '');
+
+      const isOtherOnline = (typeof _isUserOnlineNow === 'function') ? _isUserOnlineNow(otherUid) : false;
 
       const unameSub = (prof.username && prof.name && prof.username !== prof.name) ? `<span style="font-size:11.5px;color:#0284c7;font-weight:600;margin-right:6px">@${escapeHtml(prof.username)}</span>` : '';
 
@@ -27885,7 +28137,7 @@ export async function openInbox(skipHistory){
 
         <div class="inboxRow" data-conv-id="${escapeHtml(c.conv_id || '')}" data-uid="${escapeHtml(otherUid || '')}" data-post-id="${escapeHtml((c.post_context && c.post_context.id) || '')}" data-store-id="${escapeHtml((c.store_context && c.store_context.id) || '')}" data-name="${escapeHtml(otherName)}" onclick="openChatWithSeller(this.dataset.uid, this.dataset.postId, this.dataset.storeId, this.dataset.name, false, this.dataset.convId)">
 
-          <div class="inboxAvatar">${avatarHtml}</div>
+          <div class="inboxAvatar">${avatarHtml}${isOtherOnline ? '<span class="inboxOnlineDot" title="متصل الآن"></span>' : ''}</div>
 
           <div style="flex:1;min-width:0">
 
@@ -29385,6 +29637,8 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
   const activeChat = window._activeChat;
   const canonicalTargetUid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(activeChat.targetUid) : activeChat.targetUid;
   const senderName = (myProfile && myProfile.name) || me.displayName || localStorage.getItem("tasawuq_my_name") || "أنا";
+  const { fullText, replyObj } = _attachActiveReplyToPayload(text);
+  const quoteHtml = _renderReplyQuoteHtml(replyObj);
   const box = document.getElementById("chatMessagesBox");
   let tempDiv = null;
   if(box && tempHtml){
@@ -29393,10 +29647,10 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
     tempDiv = document.createElement("div");
     tempDiv.className = "chatBubble outgoing";
     tempDiv.setAttribute("data-temp", "1");
-    tempDiv.setAttribute("data-msg-text", msgTextAttr || lastMessage || "");
+    tempDiv.setAttribute("data-msg-text", fullText);
     tempDiv.setAttribute("data-created-at", String(Date.now()));
     tempDiv.setAttribute("data-sender-uid", canonicalMyUid);
-    tempDiv.innerHTML = tempHtml;
+    tempDiv.innerHTML = quoteHtml + tempHtml;
     box.appendChild(tempDiv);
     box.scrollTop = box.scrollHeight;
   }
@@ -29408,12 +29662,17 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
       sender_uid: canonicalMyUid,
       sender_name: senderName,
       receiver_uid: canonicalTargetUid,
-      text,
+      text: fullText,
       post_id: activeChat.postId,
       store_id: activeChat.storeId,
       created_at: now
     }).select().single();
     if(msgErr) throw msgErr;
+    try {
+      if (_chatChannel) {
+        _chatChannel.send({ type: "broadcast", event: "new_msg", payload: insertedMsg });
+      }
+    } catch(e){}
     if(tempDiv){
       tempDiv.removeAttribute("data-temp");
       if(insertedMsg && insertedMsg.id){
@@ -29422,7 +29681,7 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
         _attachBubbleEvents(tempDiv);
       }
       if(renderedHtml){
-        tempDiv.innerHTML = `${renderedHtml}<div class="chatTime"><span class="chatCheck sent" title="تم الإرسال">✓✓</span>${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>`;
+        tempDiv.innerHTML = `${quoteHtml}${renderedHtml}<div class="chatTime"><span class="chatCheck sent" title="تم الإرسال">✓✓</span>${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>`;
       }
     }
     const p1 = [canonicalMyUid, canonicalTargetUid].sort()[0];
@@ -30349,6 +30608,37 @@ window.handleChatActionButton = () => {
 window.handleChatInputTyping = (input) => {
   const text = (input?.value || "").trim();
   const btn = document.getElementById("btnChatAction");
+
+  // ✍️ إرسال مؤشر حالة الكتابة اللحظي عبر قناة الغرفة
+  try {
+    if (window._activeChat && _chatChannel && auth && auth.currentUser) {
+      const canonicalMyUid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(auth.currentUser.uid) : auth.currentUser.uid;
+      const convId = window._activeChat.convId;
+      if (text.length > 0) {
+        const nowTs = Date.now();
+        if (!window._lastTypingSentAt || (nowTs - window._lastTypingSentAt) > 1400) {
+          window._lastTypingSentAt = nowTs;
+          _chatChannel.send({ type: "broadcast", event: "typing", payload: { uid: canonicalMyUid, convId, isTyping: true } });
+        }
+        if (window._chatTypingIdleTimer) clearTimeout(window._chatTypingIdleTimer);
+        window._chatTypingIdleTimer = setTimeout(() => {
+          window._lastTypingSentAt = 0;
+          try {
+            if (_chatChannel && window._activeChat && window._activeChat.convId === convId) {
+              _chatChannel.send({ type: "broadcast", event: "typing", payload: { uid: canonicalMyUid, convId, isTyping: false } });
+            }
+          } catch(e){}
+        }, 2200);
+      } else {
+        if (window._chatTypingIdleTimer) { clearTimeout(window._chatTypingIdleTimer); window._chatTypingIdleTimer = null; }
+        if (window._lastTypingSentAt) {
+          window._lastTypingSentAt = 0;
+          _chatChannel.send({ type: "broadcast", event: "typing", payload: { uid: canonicalMyUid, convId, isTyping: false } });
+        }
+      }
+    }
+  } catch(e){}
+
   if (!btn) return;
 
   if (_mediaRecorder && _mediaRecorder.state === "recording") return;
@@ -30582,6 +30872,10 @@ async function uploadAndSendVoiceMessage(blob, durationSec){
 
   const box = document.getElementById("chatMessagesBox");
 
+  const rawVoicePlaceholder = `[صوت:${durationSec || 1}]`;
+  const { replyObj } = _attachActiveReplyToPayload(rawVoicePlaceholder);
+  const quoteHtml = _renderReplyQuoteHtml(replyObj);
+
   let tempDiv = null;
 
   if(box){
@@ -30599,7 +30893,7 @@ async function uploadAndSendVoiceMessage(blob, durationSec){
     tempDiv.setAttribute("data-created-at", Date.now());
     tempDiv.setAttribute("data-sender-uid", canonicalMyUid);
 
-    tempDiv.innerHTML = `🎙️ رسالة صوتية (${durationSec || 1}ث) ⏳ <div class="chatTime">الآن</div>`;
+    tempDiv.innerHTML = `${quoteHtml}🎙️ رسالة صوتية (${durationSec || 1}ث) ⏳ <div class="chatTime">الآن</div>`;
 
     box.appendChild(tempDiv);
 
@@ -30621,7 +30915,12 @@ async function uploadAndSendVoiceMessage(blob, durationSec){
 
       const now = Date.now();
 
-      const textPayload = `[صوت:${durationSec || 1}] ` + base64Audio;
+      const rawVoiceText = `[صوت:${durationSec || 1}] ` + base64Audio;
+      const textPayload = replyObj
+        ? `[REPLY:${replyObj.id}|${replyObj.sender}|${replyObj.snippet}]\n${rawVoiceText}`
+        : rawVoiceText;
+
+      if(tempDiv) tempDiv.setAttribute("data-msg-text", textPayload);
 
       const sb = window.supabase || supabase;
 
@@ -30661,7 +30960,7 @@ async function uploadAndSendVoiceMessage(blob, durationSec){
 
         }
 
-        tempDiv.innerHTML = `
+        tempDiv.innerHTML = `${quoteHtml}
 
           <div style="display:flex;align-items:center;gap:8px">
 
@@ -35653,13 +35952,286 @@ function initIncomingVoiceCallsListener(){
 }
 window.initIncomingVoiceCallsListener = initIncomingVoiceCallsListener;
 
-// تفعيل مستمع المكالمات فوراً
+/* =========================================================================
+   🟢 منظومة حالة الاتصال اللحظية وآخر ظهور (Online / Last Seen + Typing)
+   ========================================================================= */
+window._onlineUsersMap = window._onlineUsersMap || new Map();
+window._lastSeenCache = window._lastSeenCache || new Map();
+let _globalPresenceChannel = null;
+let _presenceHeartbeatTimer = null;
+let _presenceUidBound = null;
+
+function _isUserOnlineNow(uid) {
+  if (!uid) return false;
+  const cands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(uid) : [uid];
+  const canon = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(uid) : uid;
+  if (canon && !cands.includes(canon)) cands.push(canon);
+  const now = Date.now();
+  for (const u of cands) {
+    const ts = window._onlineUsersMap.get(u);
+    if (ts && (now - ts) < 120000) return true;
+  }
+  return false;
+}
+window._isUserOnlineNow = _isUserOnlineNow;
+
+function _formatLastSeenArabic(ts) {
+  if (!ts) return "غير متصل";
+  const t = Number(ts) || 0;
+  if (!t) return "غير متصل";
+  const now = Date.now();
+  const diff = Math.max(0, now - t);
+  if (diff < 75000) return "آخر ظهور الآن";
+  if (diff < 3600000) {
+    const mins = Math.max(1, Math.floor(diff / 60000));
+    return `آخر ظهور منذ ${mins} ${mins === 1 ? 'دقيقة' : (mins <= 10 ? 'دقائق' : 'دقيقة')}`;
+  }
+  const d = new Date(t);
+  const today = new Date();
+  const yesterday = new Date(Date.now() - 86400000);
+  const timeStr = d.toLocaleTimeString('ar-LY', { hour: '2-digit', minute: '2-digit' });
+  if (d.toDateString() === today.toDateString()) {
+    return `آخر ظهور اليوم ${timeStr}`;
+  }
+  if (d.toDateString() === yesterday.toDateString()) {
+    return `آخر ظهور أمس ${timeStr}`;
+  }
+  return `آخر ظهور ${d.toLocaleDateString('ar-LY', { month: 'numeric', day: 'numeric' })}`;
+}
+
+function _updateChatHeaderStatus() {
+  const box = document.getElementById("chatTargetStatus");
+  const dot = document.getElementById("chatTargetStatusDot");
+  const txt = document.getElementById("chatTargetStatusText");
+  if (!box || !dot || !txt || !window._activeChat) return;
+
+  if (window._chatTargetTyping) {
+    box.style.color = "#0284c7";
+    dot.className = "typing";
+    txt.innerHTML = 'يكتب الآن<span class="chatTypingDots"><i></i><i></i><i></i></span>';
+    return;
+  }
+
+  const targetUid = window._activeChat.targetUid;
+  const canonTarget = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(targetUid) : targetUid;
+  const cands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(targetUid) : [targetUid];
+  if (canonTarget && !cands.includes(canonTarget)) cands.push(canonTarget);
+
+  let latestTs = 0;
+  cands.forEach(u => {
+    const c = window._lastSeenCache.get(u) || 0;
+    if (c > latestTs) latestTs = c;
+  });
+
+  const isLive = !!window._chatRoomOnline || _isUserOnlineNow(targetUid) || (latestTs > 0 && (Date.now() - latestTs) < 65000);
+  if (isLive) {
+    box.style.color = "#16a34a";
+    dot.className = "online";
+    txt.textContent = "متصل الآن";
+  } else {
+    box.style.color = "#64748b";
+    dot.className = "";
+    dot.style.background = "#94a3b8";
+    txt.textContent = _formatLastSeenArabic(latestTs);
+  }
+}
+window._updateChatHeaderStatus = _updateChatHeaderStatus;
+
+async function _refreshTargetOnlineStatus(targetUid) {
+  if (!targetUid) return;
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  if (!sb) return;
+  try {
+    const canon = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(targetUid) : targetUid;
+    const cands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(targetUid) : [targetUid];
+    if (canon && !cands.includes(canon)) cands.push(canon);
+
+    const { data: lsRows } = await sb
+      .from("feedback")
+      .select("id,message,created_at")
+      .in("id", cands.map(u => "lastseen_" + u));
+
+    let bestTs = 0;
+    if (lsRows && lsRows.length) {
+      lsRows.forEach(r => {
+        const val = Number(r.message) || Number(r.created_at) || 0;
+        if (val > bestTs) bestTs = val;
+      });
+    }
+    if (!bestTs) {
+      const { data: profRows } = await sb
+        .from("profiles")
+        .select("id,updated_at")
+        .in("id", cands);
+      if (profRows && profRows.length) {
+        profRows.forEach(p => {
+          const val = Number(p.updated_at) || 0;
+          if (val > bestTs) bestTs = val;
+        });
+      }
+    }
+    if (bestTs) {
+      cands.forEach(u => window._lastSeenCache.set(u, bestTs));
+    }
+    _updateChatHeaderStatus();
+  } catch(e) {}
+}
+window._refreshTargetOnlineStatus = _refreshTargetOnlineStatus;
+
+async function _touchMyLastSeen(useKeepalive = false) {
+  const me = auth && auth.currentUser;
+  if (!me) return;
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  if (!sb) return;
+  const now = Date.now();
+  const canon = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(me.uid) : me.uid;
+  const cands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+  if (canon && !cands.includes(canon)) cands.push(canon);
+  const myName = (typeof myProfile !== 'undefined' && myProfile && myProfile.name) || me.displayName || "عضو";
+
+  const rows = cands.map(cId => ({
+    id: "lastseen_" + cId,
+    type: "user_presence",
+    uid: cId,
+    user_name: myName,
+    message: String(now),
+    created_at: now
+  }));
+
+  if (useKeepalive && sb.supabaseUrl && sb.supabaseKey) {
+    try {
+      fetch(`${sb.supabaseUrl}/rest/v1/feedback?on_conflict=id`, {
+        method: "POST",
+        keepalive: true,
+        headers: {
+          "Content-Type": "application/json",
+          "apikey": sb.supabaseKey,
+          "Authorization": `Bearer ${sb.supabaseKey}`,
+          "Prefer": "resolution=merge-duplicates"
+        },
+        body: JSON.stringify(rows)
+      }).catch(() => {});
+      return;
+    } catch(e) {}
+  }
+
+  try {
+    await sb.from("feedback").upsert(rows, { onConflict: "id" });
+  } catch(e) {}
+}
+
+function _refreshInboxOnlineDots() {
+  const list = document.getElementById("userInboxList");
+  if (!list) return;
+  list.querySelectorAll(".inboxRow[data-uid]").forEach(row => {
+    const uid = row.getAttribute("data-uid");
+    const av = row.querySelector(".inboxAvatar");
+    if (!av || !uid) return;
+    const isOn = _isUserOnlineNow(uid);
+    let dot = av.querySelector(".inboxOnlineDot");
+    if (isOn && !dot) {
+      dot = document.createElement("span");
+      dot.className = "inboxOnlineDot";
+      dot.title = "متصل الآن";
+      av.appendChild(dot);
+    } else if (!isOn && dot) {
+      dot.remove();
+    }
+  });
+}
+
+function _initUserPresenceSystem() {
+  const me = auth && auth.currentUser;
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  if (!me || !sb) return;
+  if (_presenceUidBound === me.uid && _globalPresenceChannel) return;
+
+  if (_globalPresenceChannel) {
+    try { sb.removeChannel(_globalPresenceChannel); } catch(e) {}
+    _globalPresenceChannel = null;
+  }
+  if (_presenceHeartbeatTimer) {
+    clearInterval(_presenceHeartbeatTimer);
+    _presenceHeartbeatTimer = null;
+  }
+
+  _presenceUidBound = me.uid;
+  const canon = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(me.uid) : me.uid;
+  const cands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+  if (canon && !cands.includes(canon)) cands.push(canon);
+
+  const rebuildPresenceMap = () => {
+    if (!_globalPresenceChannel) return;
+    try {
+      const state = _globalPresenceChannel.presenceState() || {};
+      const nextMap = new Map();
+      const now = Date.now();
+      Object.keys(state).forEach(k => {
+        (state[k] || []).forEach(entry => {
+          const list = Array.isArray(entry.candUids) ? entry.candUids : [entry.uid || k];
+          list.forEach(u => {
+            if (u) {
+              nextMap.set(u, now);
+              window._lastSeenCache.set(u, now);
+            }
+          });
+        });
+      });
+      window._onlineUsersMap = nextMap;
+      if (window._activeChat) _updateChatHeaderStatus();
+      _refreshInboxOnlineDots();
+    } catch(e) {}
+  };
+
+  _globalPresenceChannel = sb
+    .channel("tasawuq_presence", { config: { presence: { key: canon } } })
+    .on("presence", { event: "sync" }, rebuildPresenceMap)
+    .on("presence", { event: "join" }, rebuildPresenceMap)
+    .on("presence", { event: "leave" }, rebuildPresenceMap)
+    .subscribe((status) => {
+      if (status === "SUBSCRIBED" && _globalPresenceChannel) {
+        try {
+          _globalPresenceChannel.track({ uid: canon, candUids: cands, online_at: Date.now() });
+        } catch(e) {}
+      }
+    });
+
+  _touchMyLastSeen(false);
+  _presenceHeartbeatTimer = setInterval(() => {
+    if (document.visibilityState === "visible") {
+      _touchMyLastSeen(false);
+      if (_globalPresenceChannel) {
+        try { _globalPresenceChannel.track({ uid: canon, candUids: cands, online_at: Date.now() }); } catch(e) {}
+      }
+    }
+  }, 45000);
+
+  if (!window._presenceLifecycleBound) {
+    window._presenceLifecycleBound = true;
+    document.addEventListener("visibilitychange", () => {
+      _touchMyLastSeen(document.visibilityState === "hidden");
+    });
+    window.addEventListener("pagehide", () => _touchMyLastSeen(true));
+    window.addEventListener("beforeunload", () => _touchMyLastSeen(true));
+  }
+}
+
+// تفعيل مستمع المكالمات والحضور اللحظي فوراً
 if(auth && auth.currentUser){
   initIncomingVoiceCallsListener();
+  _initUserPresenceSystem();
 }
 onAuthStateChanged(auth, (user) => {
   if(user){
     initIncomingVoiceCallsListener();
+    _initUserPresenceSystem();
+  } else {
+    _presenceUidBound = null;
+    if (_presenceHeartbeatTimer) { clearInterval(_presenceHeartbeatTimer); _presenceHeartbeatTimer = null; }
+    if (_globalPresenceChannel) {
+      try { (window.supabase || supabase).removeChannel(_globalPresenceChannel); } catch(e) {}
+      _globalPresenceChannel = null;
+    }
   }
 });
 
