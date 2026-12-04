@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=261').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=262').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -88,7 +88,7 @@ window.openInbox = window.openInbox || function() {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=239">
+<link rel="stylesheet" href="style.css?v=240">
 
 <!-- وسوم تحسين محركات البحث ومشاركة الروابط (SEO & Social Sharing) -->
 
@@ -1249,44 +1249,6 @@ window.openInbox = window.openInbox || function() {
     ⚙️ لوحة الأدمن والبانر الإعلاني
 
   </button>
-
-  <!-- 📍 كرت الموقع الجغرافي ومنطقتك الحالية في الملف الشخصي -->
-
-  <div class="accountGpsCard" style="background:var(--card);border:1.5px solid var(--border);border-radius:14px;padding:12px 14px;margin-top:10px;margin-bottom:6px;box-shadow:0 1px 3px rgba(0,0,0,0.04);">
-
-    <div onclick="requestAppGpsLocation(true)" style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;">
-
-      <div style="display:flex;align-items:center;gap:12px;min-width:0;">
-
-        <div style="width:38px;height:38px;border-radius:10px;background:#e0f2fe;color:#0284c7;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0;">📍</div>
-
-        <div style="min-width:0;">
-
-          <div style="font-weight:800;font-size:13.5px;color:var(--text);">الموقع الجغرافي (GPS)</div>
-
-          <div id="accountGpsStatusText" style="font-size:11px;color:var(--muted);margin-top:2px;">اضغط لتحديد موقعك بدقة بالـ GPS</div>
-
-        </div>
-
-      </div>
-
-      <span id="accountGpsBadge" style="font-size:11px;padding:4px 9px;border-radius:8px;font-weight:800;background:#e0f2fe;color:#0284c7;white-space:nowrap;flex-shrink:0;">تحديد 🎯</span>
-
-    </div>
-
-    <div style="display:flex;align-items:center;gap:8px;padding-top:10px;border-top:1px dashed var(--border);">
-
-      <label for="accountRegionSelect" style="font-size:12px;font-weight:800;color:var(--text);white-space:nowrap;margin:0;">🏠 منطقتك:</label>
-
-      <select id="accountRegionSelect" onchange="if(typeof onAccountRegionChanged==='function')onAccountRegionChanged(this.value)" style="flex:1;min-width:0;padding:7px 10px;border-radius:10px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-family:inherit;font-size:12.5px;font-weight:800;">
-
-        <option value="">اختر منطقتك (أنت وين قاعد)</option>
-
-      </select>
-
-    </div>
-
-  </div>
 
   <!-- زر تسجيل الخروج -->
 
@@ -3539,9 +3501,10 @@ window.openInbox = window.openInbox || function() {
 
         </div>
 
-        <div style="font-size:11.5px;color:#16a34a;display:flex;align-items:center;gap:5px;font-weight:700">
+        <div id="chatTargetStatus" class="chatTargetStatus" style="font-size:11.5px;color:#64748b;display:flex;align-items:center;gap:5px;font-weight:700">
 
-          <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#16a34a;box-shadow:0 0 0 2px rgba(22,163,74,0.2)"></span> محادثة فورية مباشرة
+          <span id="chatTargetStatusDot" style="display:inline-block;width:7px;height:7px;border-radius:50%;background:#94a3b8"></span>
+          <span id="chatTargetStatusText">جاري التحقق من الحالة...</span>
 
         </div>
 
@@ -3556,6 +3519,12 @@ window.openInbox = window.openInbox || function() {
         <button type="button" id="chatHeaderMoreBtn" class="chatHeaderIconBtn more" title="خيارات المحادثة" onclick="toggleChatMoreMenu(event)">⋮</button>
 
         <div id="chatMoreDropdown" class="chatMoreDropdown hidden" onclick="event.stopPropagation()">
+
+          <button type="button" id="chatMoreReplyItem" class="chatMoreItem hidden" onclick="closeChatMoreMenu();replyToSelectedChatMessage()">
+
+            <span>↩️</span><span>رد / اقتباس المحدد</span>
+
+          </button>
 
           <button type="button" id="chatMoreCopyItem" class="chatMoreItem hidden" onclick="closeChatMoreMenu();copySelectedChatMessages()">
 
@@ -3614,6 +3583,12 @@ window.openInbox = window.openInbox || function() {
       <div style="display:flex;align-items:center;gap:5px;flex-shrink:0">
 
         <button type="button" onclick="selectAllChatMessages()" class="chatSelMiniBtn" style="background:var(--bg);color:var(--text);border:1px solid var(--border)">الكل</button>
+
+        <button type="button" id="btnReplySelectedMsg" onclick="replyToSelectedChatMessage()" class="chatSelMiniBtn" style="background:#0ea5e9;color:#fff;border:none;opacity:0.45;pointer-events:none;display:none">
+
+          <span>↩️</span><span>رد</span>
+
+        </button>
 
         <button type="button" id="btnCopySelectedMsgs" onclick="copySelectedChatMessages()" class="chatSelMiniBtn" style="background:#0284c7;color:#fff;border:none;opacity:0.45;pointer-events:none">
 
@@ -3677,6 +3652,16 @@ window.openInbox = window.openInbox || function() {
 
     <div id="chatQuickRepliesBar" class="chatQuickRepliesBar"></div>
 
+    <!-- شريط معاينة الرسالة المقتبسة للرد -->
+    <div id="chatReplyPreviewBar" class="chatReplyPreviewBar hidden">
+      <div class="chatReplyPreviewAccent"></div>
+      <div style="flex:1;min-width:0">
+        <div id="chatReplyPreviewSender" class="chatReplyPreviewSender">الرد على...</div>
+        <div id="chatReplyPreviewText" class="chatReplyPreviewText">...</div>
+      </div>
+      <button type="button" onclick="cancelChatReply()" class="chatReplyCancelBtn" title="إلغاء الرد">✕</button>
+    </div>
+
     <!-- شريط إرسال الرسائل والأزرار التفاعلية الفاخر -->
 
     <div id="chatInputArea" style="padding:10px 12px calc(10px + env(safe-area-inset-bottom, 0px));background:var(--card);border-top:1.5px solid var(--border);display:flex;gap:8px;align-items:center;flex:0 0 auto;position:relative;box-shadow:0 -4px 16px rgba(0,0,0,0.03);width:100%;box-sizing:border-box;">
@@ -3705,10 +3690,9 @@ window.openInbox = window.openInbox || function() {
         </button>
       </div>
 
-      <!-- أزرار الإرفاق: زر الموجب (+) + زر الكاميرا السريع -->
+      <!-- زر الإرفاق الموحد (+) فقط (جميع الخيارات بالداخل) -->
       <div id="chatNormalAttachBtns" style="display:flex;gap:6px;align-items:center;flex-shrink:0">
         <button type="button" id="btnChatPlusMenu" class="chatAttachBtn luxuryPlus" onclick="toggleChatPlusMenu(event)" title="إرفاق صورة أو ملف +">➕</button>
-        <button type="button" class="chatAttachBtn luxuryCam" onclick="triggerChatPhotoPicker()" title="إرسال صورة 📷">📷</button>
       </div>
 
       <!-- حقل الكتابة الراقي (الفراغ: عند الضغط عليه تفتح لوحة المفاتيح للكتابة) -->
@@ -4112,7 +4096,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=286"></script>
+<script type="module" src="app.js?v=287"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
