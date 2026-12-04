@@ -1181,7 +1181,7 @@ function isRestaurantStore(store){return !!(store && isRestaurantCategory(store.
 
 let _toastTimer=null;
 
-function showToast(text,type="info",duration=2200){
+function showToast(text,type="info",duration=2200,onClick=null){
 
   let t=document.getElementById("globalToast");
 
@@ -1200,6 +1200,9 @@ function showToast(text,type="info",duration=2200){
   t.textContent=text;
 
   t.className="toast "+type;
+
+  t.onclick = typeof onClick === "function" ? () => { t.classList.remove("show"); onClick(); } : null;
+  t.style.cursor = typeof onClick === "function" ? "pointer" : "";
 
   void t.offsetWidth;
 
@@ -13770,7 +13773,69 @@ document.addEventListener("scroll",e=>{const el=e.target;if(!el||!el.classList||
 
 window.updateDescCount=()=>{const d=document.getElementById("description");document.getElementById("descCount").textContent=d?d.value.length:0;};
 
-async function compressImage(file,maxSize=1200,quality=0.82){try{const bmp=await createImageBitmap(file);const scale=Math.min(1,maxSize/Math.max(bmp.width,bmp.height));const w=Math.round(bmp.width*scale),h=Math.round(bmp.height*scale);const c=document.createElement("canvas");c.width=w;c.height=h;const ctx=c.getContext("2d");ctx.imageSmoothingEnabled=true;ctx.imageSmoothingQuality="high";ctx.drawImage(bmp,0,0,w,h);const b=await new Promise(r=>c.toBlob(r,"image/jpeg",quality));return b||file;}catch(e){return file;}}
+async function _renderImageToCanvas(file, maxSize = 1200){
+  if (!file) return null;
+  let w = 0, h = 0, srcObj = null, cleanup = null;
+  try {
+    if (typeof createImageBitmap === "function") {
+      try {
+        const bmp = await createImageBitmap(file);
+        if (bmp && bmp.width > 0 && bmp.height > 0) {
+          srcObj = bmp;
+          w = bmp.width;
+          h = bmp.height;
+          cleanup = () => { try { bmp.close(); } catch(e){} };
+        }
+      } catch(e){}
+    }
+    if (!srcObj) {
+      const objUrl = URL.createObjectURL(file);
+      try {
+        const img = await new Promise((resolve, reject) => {
+          const im = new Image();
+          im.onload = () => resolve(im);
+          im.onerror = reject;
+          im.src = objUrl;
+        });
+        if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+          srcObj = img;
+          w = img.naturalWidth;
+          h = img.naturalHeight;
+          cleanup = () => { try { URL.revokeObjectURL(objUrl); } catch(e){} };
+        } else {
+          URL.revokeObjectURL(objUrl);
+        }
+      } catch(e) {
+        try { URL.revokeObjectURL(objUrl); } catch(_){}
+      }
+    }
+    if (!srcObj || !w || !h) return null;
+    const scale = Math.min(1, maxSize / Math.max(w, h));
+    const outW = Math.max(1, Math.round(w * scale));
+    const outH = Math.max(1, Math.round(h * scale));
+    const c = document.createElement("canvas");
+    c.width = outW;
+    c.height = outH;
+    const ctx = c.getContext("2d");
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(srcObj, 0, 0, outW, outH);
+    return c;
+  } finally {
+    if (cleanup) cleanup();
+  }
+}
+
+async function compressImage(file, maxSize = 1200, quality = 0.82){
+  try {
+    const c = await _renderImageToCanvas(file, maxSize);
+    if (!c) return file;
+    const b = await new Promise(r => c.toBlob(r, "image/jpeg", quality));
+    return b || file;
+  } catch(e) {
+    return file;
+  }
+}
 
 function blobToDataUrl(blob){
 
@@ -13876,33 +13941,33 @@ async function compressFileToDataUrl(file, maxDimension = 400, quality = 0.82) {
 
 window.compressFileToDataUrl = compressFileToDataUrl;
 
-async function compressImageToDataUrl(file, maxSize = 800, quality = 0.82){
+async function compressImageToDataUrl(file, maxSize = 800, quality = 0.82, maxChars = 240000){
 
   try{
 
-    const bmp = await createImageBitmap(file);
+    let c = await _renderImageToCanvas(file, maxSize);
+    if (c) {
+      let q = quality;
+      let dataUrl = c.toDataURL("image/jpeg", q);
+      while (dataUrl && dataUrl.length > maxChars && q > 0.45) {
+        q = Math.max(0.42, q - 0.14);
+        dataUrl = c.toDataURL("image/jpeg", q);
+      }
+      if (dataUrl && dataUrl.length > maxChars && maxSize > 360) {
+        const smaller = await _renderImageToCanvas(file, Math.round(maxSize * 0.65));
+        if (smaller) dataUrl = smaller.toDataURL("image/jpeg", 0.65);
+      }
+      if (dataUrl) return dataUrl;
+    }
 
-    const scale = Math.min(1, maxSize / Math.max(bmp.width, bmp.height));
-
-    const w = Math.round(bmp.width * scale), h = Math.round(bmp.height * scale);
-
-    const c = document.createElement("canvas");
-
-    c.width = w; c.height = h;
-
-    const ctx = c.getContext("2d");
-
-    ctx.imageSmoothingEnabled = true;
-
-    ctx.imageSmoothingQuality = "high";
-
-    ctx.drawImage(bmp, 0, 0, w, h);
-
-    return c.toDataURL("image/jpeg", quality);
+    const fallbackUrl = await compressFileToDataUrl(file, maxSize, quality);
+    if (fallbackUrl) return fallbackUrl;
+    return await blobToDataUrl(file);
 
   }catch(e){
 
-    return await blobToDataUrl(file);
+    const fallbackUrl = await compressFileToDataUrl(file, maxSize, quality);
+    return fallbackUrl || await blobToDataUrl(file);
 
   }
 
@@ -13910,7 +13975,7 @@ async function compressImageToDataUrl(file, maxSize = 800, quality = 0.82){
 
 async function uploadToImgBB(file, maxSize = 1000, quality = 0.85){
 
-  // 1) محاولة الرفع السحابي إلى ImgBB مع مهلة 4 ثوانٍ
+  // 1) محاولة الرفع السحابي إلى ImgBB مع مهلة 12 ثانية لضمان النجاح على شبكات الهاتف
 
   try {
 
@@ -13922,7 +13987,7 @@ async function uploadToImgBB(file, maxSize = 1000, quality = 0.85){
 
     const controller = new AbortController();
 
-    const timer = setTimeout(() => controller.abort(), 4000);
+    const timer = setTimeout(() => controller.abort(), 12000);
 
     const res = await fetch(`https://api.imgbb.com/1/upload?key=${IMGBB_API_KEY}`, {
 
@@ -13954,7 +14019,7 @@ async function uploadToImgBB(file, maxSize = 1000, quality = 0.85){
 
   }
 
-  // 2) البديل المضمون 100%: ضغط الصورة وحفظها كـ Data URL عالي الجودة والدقة
+  // 2) البديل المضمون 100%: ضغط الصورة وحفظها كـ Data URL مضغوط وآمن للحفظ
 
   const dataUrl = await compressImageToDataUrl(file, maxSize, quality);
 
@@ -26463,6 +26528,97 @@ function _updateMessagesReadStatus(readTime){
 
 window._updateMessagesReadStatus = _updateMessagesReadStatus;
 
+function _clearChatEmptyState(box){
+  if(!box) return;
+  box.querySelectorAll(".chatEmptyState, .reportsEmpty").forEach(el => el.remove());
+  // إزالة عنصر الحالة الفارغة القديمة فقط إذا لم تكن هناك أي فقاعات دردشة حقيقية
+  if(!box.querySelector(".chatBubble")){
+    Array.from(box.children).forEach(ch => {
+      if(!ch.classList.contains("chatBubble")) ch.remove();
+    });
+  }
+}
+
+function _saveChatCacheSafe(convId, msgs){
+  if(!convId || !Array.isArray(msgs)) return;
+  try {
+    const trimmed = msgs.slice(-50).map(m => {
+      if(!m || typeof m !== "object") return m;
+      const copy = { ...m };
+      // عدم تخزين بيانات Base64 الضخمة في الكاش المحلي حتى لا يمتلئ localStorage ويجمد التحديث
+      if(typeof copy.text === "string" && copy.text.length > 16000 && copy.text.includes("data:")){
+        if(copy.text.includes("[صوت:")) copy.text = "[صوت:0] ";
+        else if(copy.text.includes("[ملف:")) copy.text = copy.text.split("] ")[0] + "] ";
+        else if(copy.text.includes("[صورة]")) copy.text = "[صورة] ";
+      }
+      return copy;
+    });
+    localStorage.setItem("tasawuq_chat_cache_" + convId, JSON.stringify(trimmed));
+  } catch(e){}
+}
+
+function _recordRecentLiveMsg(msg){
+  if(!msg || !msg.conv_id) return;
+  window._recentLiveChatMsgs = window._recentLiveChatMsgs || [];
+  const key = msg.id ? ("id_" + msg.id) : (String(msg.created_at || "") + "_" + String(msg.sender_uid || ""));
+  if(!window._recentLiveChatMsgs.some(x => (x.id ? "id_" + x.id : String(x.created_at || "") + "_" + String(x.sender_uid || "")) === key)){
+    window._recentLiveChatMsgs.push(msg);
+    if(window._recentLiveChatMsgs.length > 60) window._recentLiveChatMsgs.shift();
+  }
+}
+
+async function _resolveTargetChatUids(targetUid, existingConvId, myCandUids){
+  const set = new Set();
+  const addUids = (arr) => {
+    if(!Array.isArray(arr)) return;
+    arr.forEach(u => { if(u && typeof u === "string") set.add(u); });
+  };
+  if(targetUid) set.add(targetUid);
+  if(typeof window.getCandidateUids === "function" && targetUid){
+    addUids(window.getCandidateUids(targetUid));
+  }
+  const canonTarget = (typeof getCanonicalChatUid === "function" && targetUid) ? getCanonicalChatUid(targetUid) : targetUid;
+  if(canonTarget) set.add(canonTarget);
+
+  if(existingConvId && existingConvId.includes("_")){
+    existingConvId.split("_").forEach(part => {
+      if(part && !(myCandUids || []).includes(part)) set.add(part);
+    });
+  }
+
+  // فحص الكاش المحلي للمحادثات لإيجاد أي معرّف بديل لنفس المحادثة
+  try {
+    const meUid = auth && auth.currentUser ? auth.currentUser.uid : "";
+    const inboxList = meUid ? JSON.parse(localStorage.getItem("tasawuq_inbox_list_" + meUid) || "[]") : [];
+    inboxList.forEach(c => {
+      if(!c) return;
+      const other = (myCandUids || []).includes(c.p1) ? c.p2 : ((myCandUids || []).includes(c.p2) ? c.p1 : null);
+      if(other && set.has(other) && c.conv_id && c.conv_id.includes("_")){
+        c.conv_id.split("_").forEach(part => {
+          if(part && !(myCandUids || []).includes(part)) set.add(part);
+        });
+      }
+    });
+  } catch(e){}
+
+  // فحص سريع من قاعدة البيانات لربط أي original_uid أو alias_uids لنفس البائع
+  try {
+    const sb = window.supabase || (typeof supabase !== "undefined" ? supabase : null);
+    if(sb && set.size > 0){
+      const { data: profs } = await sb.from("profiles").select("id,original_uid,alias_uids").in("id", Array.from(set)).limit(6);
+      if(profs && profs.length){
+        profs.forEach(p => {
+          if(p.id) set.add(p.id);
+          if(p.original_uid) set.add(p.original_uid);
+          if(Array.isArray(p.alias_uids)) addUids(p.alias_uids);
+        });
+      }
+    }
+  } catch(e){}
+
+  return Array.from(set);
+}
+
 function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
   if (!box || !m) return false;
 
@@ -26473,28 +26629,34 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
   const normText = (m.text || '').trim();
   const msgTime = Number(m.created_at) || Date.now();
   const mSender = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(m.sender_uid) : m.sender_uid;
+  const activeTargetCands = (window._activeChat && Array.isArray(window._activeChat.targetCandUids)) ? window._activeChat.targetCandUids : [];
+  const myCandBubble = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
+  const isMe = myCandBubble.includes(m.sender_uid);
 
-  // فحص ذكي صارم لمنع تكرار أي فقاعة في الواجهة
+  // فحص ذكي صارم لمنع تكرار أي فقاعة أو مسح فقاعة مؤقتة أثناء الإرسال
   const existingBubbles = box.querySelectorAll('.chatBubble');
-  for (let i = existingBubbles.length - 1; i >= 0 && i >= existingBubbles.length - 8; i--) {
+  for (let i = existingBubbles.length - 1; i >= 0 && i >= existingBubbles.length - 15; i--) {
     const eb = existingBubbles[i];
     const ebTime = Number(eb.getAttribute('data-created-at')) || 0;
     const ebSender = eb.getAttribute('data-sender-uid');
     const ebCanonSender = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(ebSender) : ebSender;
+    const ebIsTemp = eb.getAttribute('data-temp') === '1';
+    const sameSide = isMe ? (myCandBubble.includes(ebSender) || eb.classList.contains('outgoing')) : (ebCanonSender === mSender || activeTargetCands.includes(ebSender));
     const ebText = eb.getAttribute('data-msg-text') || '';
-    if (ebCanonSender === mSender && Math.abs(ebTime - msgTime) <= 4000) {
+    const timeWin = ebIsTemp ? 60000 : 4000;
+    if (sameSide && Math.abs(ebTime - msgTime) <= timeWin) {
       if (ebText === normText || (m.id && eb.getAttribute('data-msg-id') == m.id)) {
         if (m.id && !eb.getAttribute('data-msg-id')) {
+          eb.removeAttribute('data-temp');
+          eb.style.opacity = '1';
           eb.setAttribute('data-msg-id', m.id);
           eb.setAttribute('data-msg-key', 'id_' + m.id);
+          _attachBubbleEvents(eb);
         }
         return false;
       }
     }
   }
-
-  const myCandBubble = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
-  const isMe = myCandBubble.includes(m.sender_uid);
 
   const d = new Date(msgTime);
 
@@ -26661,7 +26823,7 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
 }
 
-async function _loadChatIntoBox(convId){
+async function _loadChatIntoBox(convId, loadSeq){
 
   cancelChatSelection();
 
@@ -26675,54 +26837,20 @@ async function _loadChatIntoBox(convId){
 
   try{
 
-    // 1) جلب وقت قراءة الطرف الآخر وقائمة الرسائل المحذوفة من عندي (Delete for me)
-
-    let otherReadTime = 0;
-
-    const hiddenIdsSet = new Set();
-
-    const localKey = "tasawuq_hidden_msgs_" + myUid;
-
-    try {
-
-      const localHidden = JSON.parse(localStorage.getItem(localKey) || "[]");
-
-      localHidden.forEach(id => hiddenIdsSet.add(Number(id)));
-
-    } catch(e){}
+    const myCandBox = (window._activeChat && Array.isArray(window._activeChat.myCandUids) && window._activeChat.myCandUids.length)
+      ? window._activeChat.myCandUids
+      : ((typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid]);
 
     const targetUid = window._activeChat ? window._activeChat.targetUid : null;
+    const targetCandBox = (window._activeChat && Array.isArray(window._activeChat.targetCandUids) && window._activeChat.targetCandUids.length)
+      ? window._activeChat.targetCandUids
+      : (targetUid ? ((typeof window.getCandidateUids === 'function') ? window.getCandidateUids(targetUid) : [targetUid]) : []);
 
-    const { data: convData } = await sb.from("chat_conversations").select("store_context").eq("conv_id", convId).maybeSingle();
+    const targetConvIds = Array.from(new Set([
+      convId,
+      ...((window._activeChat && Array.isArray(window._activeChat.activeRoomIds)) ? window._activeChat.activeRoomIds : [])
+    ].filter(Boolean)));
 
-    if(convData && convData.store_context){
-
-      if(convData.store_context.read_by && targetUid){
-
-        otherReadTime = Number(convData.store_context.read_by[targetUid]) || 0;
-
-      }
-
-      if(convData.store_context.hidden_for && myUid && Array.isArray(convData.store_context.hidden_for[myUid])){
-
-        convData.store_context.hidden_for[myUid].forEach(id => hiddenIdsSet.add(Number(id)));
-
-      }
-
-    }
-
-    window._chatOtherReadTime = otherReadTime;
-
-    // 2) تسجيل أنني قرأت المحادثة الآن
-
-    if(myUid) markChatAsRead(convId, myUid);
-
-    // 3) جلب أحدث 250 رسالة تنازلياً مع شمول كافة معرفات المحادثة المشتركة
-    const myCandBox = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
-    const targetUidBox = window._activeChat ? window._activeChat.targetUid : null;
-    const targetCandBox = targetUidBox ? ((typeof window.getCandidateUids === 'function') ? window.getCandidateUids(targetUidBox) : [targetUidBox]) : [];
-
-    const targetConvIds = [convId];
     if(targetCandBox.length > 0){
       myCandBox.forEach(u1 => {
         targetCandBox.forEach(u2 => {
@@ -26732,25 +26860,100 @@ async function _loadChatIntoBox(convId){
       });
     }
 
-    const { data, error } = await sb
+    // 1) جلب وقت قراءة الطرف الآخر وقائمة الرسائل المحذوفة من عندي (Delete for me) عبر كافة غرف المحادثة المحتملة
 
-      .from("chat_messages")
+    let otherReadTime = 0;
 
-      .select("*")
+    const hiddenIdsSet = new Set();
 
-      .in("conv_id", targetConvIds)
+    myCandBox.forEach(u => {
+      try {
+        const localHidden = JSON.parse(localStorage.getItem("tasawuq_hidden_msgs_" + u) || "[]");
+        localHidden.forEach(id => hiddenIdsSet.add(Number(id)));
+      } catch(e){}
+    });
 
-      .order("created_at", { ascending: false })
+    const { data: convRows } = await sb.from("chat_conversations").select("conv_id,store_context").in("conv_id", targetConvIds);
 
-      .limit(250);
+    (convRows || []).forEach(convData => {
+      if(convData && convData.store_context){
+        if(convData.store_context.read_by){
+          targetCandBox.forEach(tu => {
+            const rt = Number(convData.store_context.read_by[tu]) || 0;
+            if(rt > otherReadTime) otherReadTime = rt;
+          });
+        }
+        if(convData.store_context.hidden_for){
+          myCandBox.forEach(mu => {
+            if(Array.isArray(convData.store_context.hidden_for[mu])){
+              convData.store_context.hidden_for[mu].forEach(id => hiddenIdsSet.add(Number(id)));
+            }
+          });
+        }
+      }
+    });
 
-    if(error) throw error;
+    if(loadSeq !== undefined && loadSeq !== window._chatLoadSeq) return;
+    if(!window._activeChat || window._activeChat.convId !== convId) return;
 
-    if(!data || data.length === 0){
+    window._chatOtherReadTime = otherReadTime;
+
+    // 2) تسجيل أنني قرأت المحادثة الآن
+
+    if(myUid) markChatAsRead(convId, myUid);
+
+    // 3) جلب أحدث 250 رسالة عبر conv_id + الزوج المباشر (sender_uid / receiver_uid) حتى لا تضيع أي رسالة بين المعرفات البديلة
+    const queries = [
+      sb.from("chat_messages").select("*").in("conv_id", targetConvIds).order("created_at", { ascending: false }).limit(250)
+    ];
+    if(myCandBox.length > 0 && targetCandBox.length > 0){
+      queries.push(
+        sb.from("chat_messages").select("*").in("sender_uid", myCandBox).in("receiver_uid", targetCandBox).order("created_at", { ascending: false }).limit(150),
+        sb.from("chat_messages").select("*").in("sender_uid", targetCandBox).in("receiver_uid", myCandBox).order("created_at", { ascending: false }).limit(150)
+      );
+    }
+
+    const results = await Promise.all(queries);
+    const primaryErr = results[0] && results[0].error;
+    if(primaryErr) throw primaryErr;
+
+    if(loadSeq !== undefined && loadSeq !== window._chatLoadSeq) return;
+    if(!window._activeChat || window._activeChat.convId !== convId) return;
+
+    const mergedMap = new Map();
+    results.forEach(r => {
+      if(r && Array.isArray(r.data)){
+        r.data.forEach(m => {
+          const mk = m.id ? ("id_" + m.id) : (String(m.created_at || "") + "_" + String(m.sender_uid || "") + "_" + String(m.text || "").slice(0, 40));
+          if(!mergedMap.has(mk)) mergedMap.set(mk, m);
+        });
+      }
+    });
+
+    // دمج أي رسائل حية وصلت للتو أثناء التنقل في الموقع قبل اكتمال الجلب
+    if(Array.isArray(window._recentLiveChatMsgs)){
+      window._recentLiveChatMsgs.forEach(m => {
+        if(!m) return;
+        const matchesRoom = targetConvIds.includes(m.conv_id)
+          || (myCandBox.includes(m.sender_uid) && targetCandBox.includes(m.receiver_uid))
+          || (targetCandBox.includes(m.sender_uid) && myCandBox.includes(m.receiver_uid));
+        if(matchesRoom){
+          const mk = m.id ? ("id_" + m.id) : (String(m.created_at || "") + "_" + String(m.sender_uid || "") + "_" + String(m.text || "").slice(0, 40));
+          if(!mergedMap.has(mk)) mergedMap.set(mk, m);
+        }
+      });
+    }
+
+    // الحفاظ على أي فقاعات قيد الإرسال أو وصلت لحظياً أثناء التحميل
+    const pendingTempBubbles = Array.from(box.querySelectorAll('.chatBubble[data-temp="1"]'));
+
+    const data = Array.from(mergedMap.values()).sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0));
+
+    if(data.length === 0 && pendingTempBubbles.length === 0){
 
       box.innerHTML = `
 
-        <div style="text-align:center;padding:40px 20px;color:var(--muted)">
+        <div class="chatEmptyState" style="text-align:center;padding:40px 20px;color:var(--muted)">
 
           <div style="font-size:36px;margin-bottom:8px">💬</div>
 
@@ -26764,12 +26967,10 @@ async function _loadChatIntoBox(convId){
 
     }
 
-    // عكس الترتيب لعرض الأقدم للأحدث نحو الأسفل
-    const sorted = [...data].reverse();
     const seen = new Set();
     const unique = [];
 
-    for(const m of sorted){
+    for(const m of data){
       // استثناء الرسائل المحذوفة من عندي (Delete for me)
       if(m.id && hiddenIdsSet.has(Number(m.id))) continue;
 
@@ -26786,7 +26987,8 @@ async function _loadChatIntoBox(convId){
         const existSender = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(existing.sender_uid) : existing.sender_uid;
         const existTime = Number(existing.created_at) || 0;
         const existText = (existing.text || '').trim();
-        return existSender === mSender && existText === normText && Math.abs(existTime - mTime) <= 4000;
+        return (existSender === mSender || (myCandBox.includes(existing.sender_uid) && myCandBox.includes(m.sender_uid)) || (targetCandBox.includes(existing.sender_uid) && targetCandBox.includes(m.sender_uid)))
+          && existText === normText && Math.abs(existTime - mTime) <= 4000;
       });
 
       if(!isDuplicate){
@@ -26798,19 +27000,28 @@ async function _loadChatIntoBox(convId){
 
     unique.forEach(m => _appendBubble(box, m, myUid, false, otherReadTime));
 
+    // إعادة إرفاق أي رسالة ما زالت قيد الإرسال إذا لم تؤكد بعد في الجدول
+    pendingTempBubbles.forEach(tb => {
+      const tbText = (tb.getAttribute("data-msg-text") || "").trim();
+      const tbTime = Number(tb.getAttribute("data-created-at")) || 0;
+      const alreadyConfirmed = unique.some(m => (m.text || "").trim() === tbText && Math.abs((Number(m.created_at) || 0) - tbTime) <= 60000);
+      if(!alreadyConfirmed){
+        box.appendChild(tb);
+      }
+    });
+
     box.scrollTop = box.scrollHeight;
+    requestAnimationFrame(() => { if(box) box.scrollTop = box.scrollHeight; });
 
-    try {
-
-      localStorage.setItem("tasawuq_chat_cache_" + convId, JSON.stringify(unique.slice(-80)));
-
-    } catch(e){}
+    _saveChatCacheSafe(convId, unique);
 
   }catch(err){
 
     console.error("خطأ في تحميل الرسائل:", err);
 
-    box.innerHTML = `<div class="reportsEmpty">⚠️ تعذر تحميل الرسائل</div>`;
+    if(!box.querySelector(".chatBubble")){
+      box.innerHTML = `<div class="reportsEmpty">⚠️ تعذر تحميل الرسائل</div>`;
+    }
 
   }
 
@@ -26837,6 +27048,8 @@ function _unsubscribeChat(){
     _chatPollInterval = null;
 
   }
+
+  window._activeChatIncomingHandler = null;
 
 }
 
@@ -26937,10 +27150,47 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
   }
 
-  let convId = (existingConvId && existingConvId.includes("_")) ? existingConvId : chatConvId(canonicalMyUid, canonicalSellerUid);
+  const myCandUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
+  const targetCandUids = await _resolveTargetChatUids(sellerUid, existingConvId, myCandUids);
+
+  let convId = (existingConvId && existingConvId.includes("_")) ? existingConvId : "";
+  if(!convId){
+    try {
+      const inboxList = JSON.parse(localStorage.getItem("tasawuq_inbox_list_" + myUid) || "[]");
+      const foundConv = inboxList.find(c => {
+        if(!c || !c.conv_id) return false;
+        const other = myCandUids.includes(c.p1) ? c.p2 : (myCandUids.includes(c.p2) ? c.p1 : null);
+        return other && targetCandUids.includes(other);
+      });
+      if(foundConv && foundConv.conv_id) convId = foundConv.conv_id;
+    } catch(e){}
+  }
+  if(!convId) convId = chatConvId(canonicalMyUid, canonicalSellerUid);
+
+  const activeRoomIds = [convId];
+  myCandUids.forEach(u1 => {
+    targetCandUids.forEach(u2 => {
+      const cid = [u1, u2].sort().join('_');
+      if(!activeRoomIds.includes(cid)) activeRoomIds.push(cid);
+    });
+  });
+
+  window._chatLoadSeq = (window._chatLoadSeq || 0) + 1;
+  const currentLoadSeq = window._chatLoadSeq;
 
   window._chatTargetUid = sellerUid;
-  window._activeChat = { convId, targetUid: sellerUid, targetName, targetPhone, postId: postId || null, storeId: storeId || null, isSeller: isCurrentUserSeller };
+  window._activeChat = {
+    convId,
+    targetUid: sellerUid,
+    targetName,
+    targetPhone,
+    postId: postId || null,
+    storeId: storeId || null,
+    isSeller: isCurrentUserSeller,
+    myCandUids,
+    targetCandUids,
+    activeRoomIds
+  };
   window._chatTargetTyping = false;
   window._chatRoomOnline = false;
   if(typeof cancelChatReply === 'function') cancelChatReply();
@@ -27143,7 +27393,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
       box.innerHTML = `
 
-        <div style="text-align:center;padding:50px 20px;color:var(--muted)">
+        <div class="chatEmptyState" style="text-align:center;padding:50px 20px;color:var(--muted)">
 
           <div style="font-size:32px;margin-bottom:8px">⏳</div>
 
@@ -27163,27 +27413,22 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
   }, 100);
 
-  await _loadChatIntoBox(convId);
-
-  // ✅ التحديث الفوري: Realtime عبر WebSocket
+  // ✅ التحديث الفوري: نفتح قناة Realtime أولاً قبل انتهاء التحميل حتى لا تضيع أي رسالة تصل أثناء الفتح
   _unsubscribeChat();
-
-  const myCandUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
-  const targetCandUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(canonicalSellerUid) : [canonicalSellerUid];
-  const activeRoomIds = [convId];
-  myCandUids.forEach(u1 => {
-    targetCandUids.forEach(u2 => {
-      const cid = [u1, u2].sort().join('_');
-      if(!activeRoomIds.includes(cid)) activeRoomIds.push(cid);
-    });
-  });
 
   const sb = window.supabase || supabase;
 
-    const _handleIncomingMsg = (msg, isLive = true) => {
+  const _matchesActiveChat = (msg) => {
+    if(!msg || !window._activeChat || window._activeChat.convId !== convId) return false;
+    if(activeRoomIds.includes(msg.conv_id)) return true;
+    return (myCandUids.includes(msg.sender_uid) && targetCandUids.includes(msg.receiver_uid))
+      || (targetCandUids.includes(msg.sender_uid) && myCandUids.includes(msg.receiver_uid));
+  };
+
+  const _handleIncomingMsg = (msg, isLive = true) => {
     const box = document.getElementById("chatMessagesBox");
     if(!box || !window._activeChat) return;
-    if(!activeRoomIds.includes(msg.conv_id)) return;
+    if(!_matchesActiveChat(msg)) return;
     if(msg.id && (box.querySelector('[data-msg-id="' + msg.id + '"]') || box.querySelector('[data-msg-key="id_' + msg.id + '"]'))) return;
 
     const myUid2 = auth.currentUser ? auth.currentUser.uid : "";
@@ -27199,7 +27444,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
         const tb = tempBubbles[i];
         const tbText = (tb.getAttribute('data-msg-text') || '').trim();
         const tbTime = Number(tb.getAttribute('data-created-at')) || 0;
-        if(tbText === normText && Math.abs(tbTime - pTime) < 25000){
+        if(tbText === normText && Math.abs(tbTime - pTime) < 60000){
           matchedBubble = tb;
           break;
         }
@@ -27221,27 +27466,32 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
       }
     }
 
-    const emptyNotice = box.querySelector(".reportsEmpty, div[style*='text-align:center']");
-    if(emptyNotice) box.innerHTML = "";
+    _clearChatEmptyState(box);
 
-    _appendBubble(box, msg, myUid2, !isMe);
-    if(!isMe && typeof playChatNotificationSound === 'function') playChatNotificationSound();
-    box.scrollTop = box.scrollHeight;
+    if(_appendBubble(box, msg, myUid2, isLive)){
+      if(!isMe && typeof playChatNotificationSound === 'function') playChatNotificationSound();
+      if(!isMe && myUid2) markChatAsRead(convId, myUid2);
+      box.scrollTop = box.scrollHeight;
+      requestAnimationFrame(() => { if(box) box.scrollTop = box.scrollHeight; });
+    }
 
     try {
       const cKey = "tasawuq_chat_cache_" + convId;
       const cur = JSON.parse(localStorage.getItem(cKey) || "[]");
-      cur.push(msg);
-      localStorage.setItem(cKey, JSON.stringify(cur.slice(-80)));
+      if(!msg.id || !cur.some(x => x.id === msg.id)){
+        cur.push(msg);
+        _saveChatCacheSafe(convId, cur);
+      }
     } catch(e){}
   };
+
+  window._activeChatIncomingHandler = _handleIncomingMsg;
 
   let _typingExpireTimer = null;
 
   _chatChannel = sb
     .channel("chat_room:" + convId, { config: { presence: { key: canonicalMyUid } } })
     .on("broadcast", { event: "new_msg" }, payload => {
-      // ⚡ استلام فوري لحظي عبر الـ WebSocket في أجزاء من الثانية (Sub-50ms)!
       if (payload && payload.payload) _handleIncomingMsg(payload.payload, true);
     })
     .on("broadcast", { event: "typing" }, payload => {
@@ -27312,7 +27562,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
                 box.innerHTML = `
 
-                  <div style="text-align:center;padding:40px 20px;color:var(--muted)">
+                  <div class="chatEmptyState" style="text-align:center;padding:40px 20px;color:var(--muted)">
 
                     <div style="font-size:36px;margin-bottom:8px">💬</div>
 
@@ -27338,20 +27588,20 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
       payload => {
 
-        if(!payload.new || payload.new.conv_id !== convId) return;
+        if(!payload.new || !activeRoomIds.includes(payload.new.conv_id)) return;
 
         const sc = payload.new.store_context;
 
-        const targetUid = window._activeChat ? window._activeChat.targetUid : null;
-
-        if(sc && sc.read_by && targetUid && sc.read_by[targetUid]){
-
-          const newReadTime = Number(sc.read_by[targetUid]);
-
-          window._chatOtherReadTime = newReadTime;
-
-          _updateMessagesReadStatus(newReadTime);
-
+        if(sc && sc.read_by){
+          let newReadTime = 0;
+          targetCandUids.forEach(tu => {
+            const rt = Number(sc.read_by[tu]) || 0;
+            if(rt > newReadTime) newReadTime = rt;
+          });
+          if(newReadTime > (window._chatOtherReadTime || 0)){
+            window._chatOtherReadTime = newReadTime;
+            _updateMessagesReadStatus(newReadTime);
+          }
         }
 
       })
@@ -27363,6 +27613,8 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
         } catch(e) {}
       }
     });
+
+  await _loadChatIntoBox(convId, currentLoadSeq);
 
     // ⚡ فحص احتياطي لحظي فائق السرعة كل ثانية واحدة لضمان عدم تأخر أي رسالة
   let _lastKnownMsgTs = Date.now() - 60000;
@@ -27377,34 +27629,37 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     if(!box) return;
 
     try {
-      // 1. جلب الرسائل الأحدث فورياً
-      const { data: latestMsgs } = await sb
-        .from("chat_messages")
-        .select("*")
-        .in("conv_id", activeRoomIds)
-        .gt("created_at", _lastKnownMsgTs)
-        .order("created_at", { ascending: true })
-        .limit(20);
-
-      if(latestMsgs && latestMsgs.length > 0){
-        const myUid2 = auth.currentUser ? auth.currentUser.uid : "";
-        let hasNew = false;
-        latestMsgs.forEach(m => {
-          const mTs = Number(m.created_at) || 0;
-          if(mTs > _lastKnownMsgTs) _lastKnownMsgTs = mTs;
-
-          const k = (m.id ? 'id_' + m.id : '') || ('t_' + (m.created_at || '') + '_' + (m.sender_uid || ''));
-          const myCandBubble = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid2) : [myUid2];
-          const isMe = myCandBubble.includes(m.sender_uid);
-
-          if(!box.querySelector('[data-msg-key="' + k + '"]') && (!m.id || !box.querySelector('[data-msg-id="' + m.id + '"]'))){
-            if(_appendBubble(box, m, myUid2, !isMe)){
-              hasNew = true;
-              if(!isMe && typeof playChatNotificationSound === 'function') playChatNotificationSound();
-            }
+      // 1. جلب الرسائل الأحدث عبر conv_id أو الزوج المباشر وتمريرها للمعالج الموحد
+      const pollSince = Math.max(0, _lastKnownMsgTs - 2000);
+      const pollQueries = [
+        sb.from("chat_messages").select("*").in("conv_id", activeRoomIds).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(30)
+      ];
+      if(myCandUids.length && targetCandUids.length){
+        pollQueries.push(
+          sb.from("chat_messages").select("*").in("sender_uid", targetCandUids).in("receiver_uid", myCandUids).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20),
+          sb.from("chat_messages").select("*").in("sender_uid", myCandUids).in("receiver_uid", targetCandUids).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20)
+        );
+      }
+      const pollResults = await Promise.all(pollQueries);
+      const allLatest = [];
+      const seenPoll = new Set();
+      pollResults.forEach(r => {
+        (r?.data || []).forEach(m => {
+          const mk = m.id ? ("id_" + m.id) : (String(m.created_at || "") + "_" + String(m.sender_uid || ""));
+          if(!seenPoll.has(mk)){
+            seenPoll.add(mk);
+            allLatest.push(m);
           }
         });
-        if(hasNew) box.scrollTop = box.scrollHeight;
+      });
+      allLatest.sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0));
+
+      if(allLatest.length > 0){
+        allLatest.forEach(m => {
+          const mTs = Number(m.created_at) || 0;
+          if(mTs > _lastKnownMsgTs) _lastKnownMsgTs = mTs;
+          _handleIncomingMsg(m, true);
+        });
       }
 
       // 2. فحص قراءة الطرف الآخر كل 3 دورات وتحديث حالة الاتصال كل 10 ثوانٍ
@@ -27413,14 +27668,18 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
         if(typeof _refreshTargetOnlineStatus === 'function') _refreshTargetOnlineStatus(window._activeChat.targetUid);
       }
       if(_lastReadCheckCounter % 3 === 0 && window._activeChat && window._activeChat.targetUid){
-        const { data: convCheck } = await sb.from("chat_conversations").select("store_context").eq("conv_id", convId).maybeSingle();
-        if(convCheck && convCheck.store_context && convCheck.store_context.read_by){
-          const rt = Number(convCheck.store_context.read_by[window._activeChat.targetUid]) || 0;
-          if(rt > (window._chatOtherReadTime || 0)){
-            window._chatOtherReadTime = rt;
-            _updateMessagesReadStatus(rt);
+        const { data: convChecks } = await sb.from("chat_conversations").select("store_context").in("conv_id", activeRoomIds);
+        (convChecks || []).forEach(convCheck => {
+          if(convCheck && convCheck.store_context && convCheck.store_context.read_by){
+            targetCandUids.forEach(tu => {
+              const rt = Number(convCheck.store_context.read_by[tu]) || 0;
+              if(rt > (window._chatOtherReadTime || 0)){
+                window._chatOtherReadTime = rt;
+                _updateMessagesReadStatus(rt);
+              }
+            });
           }
-        }
+        });
       }
     } catch(e){}
   }, 1000);
@@ -27506,9 +27765,7 @@ export async function sendUserChatMessage(){
 
   if(box){
 
-    const emptyNotice = box.querySelector(".reportsEmpty, div[style*='text-align:center']");
-
-    if(emptyNotice) box.innerHTML = "";
+    _clearChatEmptyState(box);
 
     tempBubble = document.createElement("div");
 
@@ -27531,11 +27788,13 @@ export async function sendUserChatMessage(){
 
   const sb = window.supabase || supabase;
 
+  let insertedMsg = null;
+
   try{
 
     // 1) حفظ الرسالة في جدول الرسائل المخصص
 
-    const { data: insertedMsg, error: msgErr } = await sb.from("chat_messages").insert({
+    const { data: insData, error: msgErr } = await sb.from("chat_messages").insert({
 
       conv_id: convId,
 
@@ -27556,21 +27815,78 @@ export async function sendUserChatMessage(){
     }).select().single();
 
     if(msgErr) throw msgErr;
+    insertedMsg = insData;
 
-    // ⚡ 1. بث فوري لحظي داخل الغرفة عبر الـ WebSocket (يصل لشاشة الطرف الآخر في 20 ميلي ثانية)
+  } catch(err){
+
+    console.error("فشل إرسال الرسالة:", err);
+
+    if(tempBubble) tempBubble.remove();
+
+    showToast("تعذر إرسال الرسالة: " + (err.message || err) + " — تحقق من الاتصال", "error");
+
+    return;
+
+  }
+
+  // تأكيد الفقاعة فوراً بعد نجاح الحفظ في القاعدة حتى لا تختفي أبداً لأي خطأ ثانوي لاحق
+  if(tempBubble){
+
+    tempBubble.removeAttribute("data-temp");
+
+    tempBubble.style.opacity = "1";
+
+    if(insertedMsg && insertedMsg.id){
+
+      tempBubble.setAttribute("data-msg-key", 'id_' + insertedMsg.id);
+
+      tempBubble.setAttribute("data-msg-id", insertedMsg.id);
+
+      _attachBubbleEvents(tempBubble);
+
+    }
+
+    const tEl = tempBubble.querySelector(".chatTime");
+
+    if(tEl){
+
+      tEl.innerHTML = '<span class="chatCheck sent" title="تم الإرسال (غير مقروءة بعد)">✓✓</span>' + new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+    }
+
+  }
+
+  if(insertedMsg){
     try {
-      if (_chatChannel) {
-        _chatChannel.send({
-          type: "broadcast",
-          event: "new_msg",
-          payload: insertedMsg
-        });
+      const cKey = "tasawuq_chat_cache_" + convId;
+      const cur = JSON.parse(localStorage.getItem(cKey) || "[]");
+      if(!cur.some(x => x.id === insertedMsg.id)){
+        cur.push(insertedMsg);
+        _saveChatCacheSafe(convId, cur);
       }
-    } catch(e) {}
+    } catch(e){}
+  }
 
-    // 🔔 2. بث إشعار فوري مباشر للمستلم في أي مكان بالموقع (Sub-50ms)
-    try {
-      const recipientChannel = sb.channel("user_notify:" + canonicalTargetUid);
+  // ⚡ 1. بث فوري لحظي داخل الغرفة عبر الـ WebSocket
+  try {
+    if (_chatChannel && insertedMsg) {
+      _chatChannel.send({
+        type: "broadcast",
+        event: "new_msg",
+        payload: insertedMsg
+      });
+    }
+  } catch(e) {}
+
+  // 🔔 2. بث إشعار فوري مباشر لكافة معرفات المستلم في أي مكان بالموقع (Sub-50ms)
+  try {
+    const notifyTargets = Array.from(new Set([
+      canonicalTargetUid,
+      activeChat.targetUid,
+      ...((activeChat.targetCandUids && Array.isArray(activeChat.targetCandUids)) ? activeChat.targetCandUids : [])
+    ].filter(Boolean)));
+    notifyTargets.forEach(tUid => {
+      const recipientChannel = sb.channel("user_notify:" + tUid);
       recipientChannel.subscribe((status) => {
         if (status === "SUBSCRIBED") {
           recipientChannel.send({
@@ -27585,66 +27901,24 @@ export async function sendUserChatMessage(){
           });
         }
       });
-    } catch(e) {}
+    });
+  } catch(e) {}
 
-    // 🔄 3. بث فوري محلي بين كافة التبويبات المفتوحة في نفس المتصفح
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        const bc = new BroadcastChannel('tasawuq_chat_live');
-        bc.postMessage({ type: 'NEW_CHAT_MSG', msg: insertedMsg });
-      }
-    } catch(e) {}
+  // 🔄 3. بث فوري محلي بين كافة التبويبات المفتوحة في نفس المتصفح
+  try {
+    if (typeof BroadcastChannel !== 'undefined' && insertedMsg) {
+      const bc = new BroadcastChannel('tasawuq_chat_live');
+      bc.postMessage({ type: 'NEW_CHAT_MSG', msg: insertedMsg });
+    }
+  } catch(e) {}
 
-    // 🔔 4. إرسال Push Notification فوري للمستلم
+  // 🔔 4. إرسال Push Notification فوري للمستلم
+  try {
     dispatchChatPushNotification(activeChat.targetUid, senderName, text, convId);
+  } catch(e){}
 
-    // حفظ الرسالة في الكاش المحلي فوراً للسرعة اللحظية
-
-    if(insertedMsg){
-
-      try {
-
-        const cKey = "tasawuq_chat_cache_" + convId;
-
-        const cur = JSON.parse(localStorage.getItem(cKey) || "[]");
-
-        cur.push(insertedMsg);
-
-        localStorage.setItem(cKey, JSON.stringify(cur.slice(-80)));
-
-      } catch(e){}
-
-    }
-
-    // تأكيد الحفظ فوراً على الفقاعة حتى لا تظل معلقة
-
-    if(tempBubble){
-
-      tempBubble.removeAttribute("data-temp");
-
-      tempBubble.style.opacity = "1";
-
-      if(insertedMsg && insertedMsg.id){
-
-        tempBubble.setAttribute("data-msg-key", 'id_' + insertedMsg.id);
-
-        tempBubble.setAttribute("data-msg-id", insertedMsg.id);
-
-        _attachBubbleEvents(tempBubble);
-
-      }
-
-      const tEl = tempBubble.querySelector(".chatTime");
-
-      if(tEl){
-
-        tEl.innerHTML = '<span class="chatCheck sent" title="تم الإرسال (غير مقروءة بعد)">✓✓</span>' + new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-      }
-
-    }
-
-    // 2) تحديث ملخص المحادثة (مع الحفاظ على read_by وجميع البيانات السابقة)
+  // 2) تحديث ملخص المحادثة (مع الحفاظ على read_by وجميع البيانات السابقة)
+  try {
 
     const postTitle = document.getElementById("chatContextTitle")?.textContent || "";
 
@@ -27708,16 +27982,8 @@ export async function sendUserChatMessage(){
 
     if(convErr) console.warn("تعذر تحديث ملخص المحادثة:", convErr);
 
-    // ✅ لا ننتظر إعادة تحميل — الـ Realtime سيرسل الرسالة للطرفين فوراً
-
-  }catch(err){
-
-    console.error("فشل إرسال الرسالة:", err);
-
-    if(tempBubble) tempBubble.remove();
-
-    showToast("تعذر إرسال الرسالة: " + (err.message || err) + " — تحقق من الاتصال", "error");
-
+  } catch(convUpdateErr){
+    console.warn("خطأ غير مؤثر في تحديث ملخص المحادثة:", convUpdateErr);
   }
 
 }
@@ -27819,8 +28085,10 @@ export function _onConversationUpdated(convData) {
     if (row) {
       const msgEl = row.querySelector(".inboxLastMsg");
       if (msgEl) {
-        const isMe = convData.last_sender_uid === myUid;
-        msgEl.innerHTML = (isMe ? '<span style="color:#0284c7;font-weight:700">أنت: </span>' : '') + escapeHtml(convData.last_message || '');
+        const myCandUpd = (typeof window.getCandidateUids === "function") ? window.getCandidateUids(myUid) : [myUid];
+        const isMe = myCandUpd.includes(convData.last_sender_uid);
+        const previewTxt = (typeof _getMessagePreviewLabel === "function") ? (_getMessagePreviewLabel(convData.last_message || "") || (convData.last_message || "")) : (convData.last_message || "");
+        msgEl.innerHTML = (isMe ? '<span style="color:#0284c7;font-weight:700">أنت: </span>' : '') + escapeHtml(previewTxt);
       }
       const timeEl = row.querySelector(".inboxTime");
       if (timeEl) timeEl.textContent = "الآن";
@@ -28307,15 +28575,13 @@ export async function updateGlobalUnreadChatCount(){
 
       .or(orParts)
 
-      .not("last_sender_uid", "in", `(${myCandUids.join(',')})`)
-
       .gt("updated_at", lastSeen)
 
       .limit(50);
 
     if(error) return;
 
-    const unreadCount = (data || []).length;
+    const unreadCount = (data || []).filter(c => c && !myCandUids.includes(c.last_sender_uid)).length;
 
     if(hBadge){
       if(unreadCount > 0){
@@ -28458,20 +28724,32 @@ window.loadChatMessages = _loadChatIntoBox;
 
 // معالجة وحفظ صورة غلاف الملف الشخصي
 
+function _ensureProfileMediaInput(id, handlerName) {
+  let input = document.getElementById(id);
+  if (!input) {
+    input = document.createElement("input");
+    input.type = "file";
+    input.id = id;
+    input.accept = "image/*";
+    input.style.cssText = "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none";
+    input.onchange = (e) => {
+      if (typeof window[handlerName] === "function") window[handlerName](e);
+    };
+    document.body.appendChild(input);
+  }
+  return input;
+}
+
 window.triggerProfileCoverChange = () => {
-
-  const input = document.getElementById("directProfileCoverInput") || document.getElementById("profileCoverInput");
-
-  if(input) input.click();
-
+  const input = _ensureProfileMediaInput("directProfileCoverInput", "handleDirectProfileCoverUpload");
+  input.value = "";
+  input.click();
 };
 
 window.triggerProfileAvatarChange = () => {
-
-  const input = document.getElementById("profileAvatarInput");
-
-  if(input) input.click();
-
+  const input = _ensureProfileMediaInput("profileAvatarInput", "handleProfileAvatarSelected");
+  input.value = "";
+  input.click();
 };
 
 /* ========================================================
@@ -28600,133 +28878,187 @@ window.togglePhoneVisibility = async (forcedState) => {
 
 };
 
-window.handleDirectProfileCoverUpload = async (event) => {
+function _applyProfileMediaToUI(kind, url) {
+  if (!url) return;
+  const safeUrl = escapeHtml(url);
+  if (kind === "cover") {
+    const editPreview = document.getElementById("editProfileCoverPreview");
+    if (editPreview) {
+      editPreview.innerHTML = `<img src="${safeUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`;
+    }
+    const fbCoverArea = document.querySelector(".fbCoverArea");
+    if (fbCoverArea) {
+      const img = fbCoverArea.querySelector(".fbCoverImg");
+      if (img) img.src = url;
+      else {
+        const pattern = fbCoverArea.querySelector(".fbCoverPattern");
+        if (pattern) pattern.outerHTML = `<img src="${safeUrl}" class="fbCoverImg" alt="غلاف البروفايل">`;
+      }
+    }
+    const headerCard = document.getElementById("accountProfileHeaderCard") || document.querySelector(".accountProfileHeaderCard");
+    if (headerCard) {
+      headerCard.style.backgroundImage = `linear-gradient(rgba(0,0,0,0.35), rgba(0,0,0,0.6)), url("${url}")`;
+      headerCard.style.backgroundSize = "cover";
+      headerCard.style.backgroundPosition = "center";
+    }
+  } else {
+    const imgHtml = `<img src="${safeUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`;
+    const editPreview = document.getElementById("editProfileAvatarPreview");
+    const heroAvatar = document.getElementById("accHeroAvatar") || document.getElementById("accountAvatar");
+    const circleAvatar = document.getElementById("accountAvatarCircle");
+    if (editPreview) editPreview.innerHTML = imgHtml;
+    if (heroAvatar) heroAvatar.innerHTML = imgHtml;
+    if (circleAvatar) circleAvatar.innerHTML = `<img src="${safeUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
+    const fbAvatar = document.querySelector(".fbAvatarWrapper");
+    if (fbAvatar) {
+      fbAvatar.innerHTML = imgHtml + `<div class="fbAvatarEditBadge" title="تغيير الصورة">📷</div>`;
+    }
+  }
+}
 
-  const file = event.target.files && event.target.files[0];
+async function _persistProfileMediaToCloud(kind, finalUrl, me, candUids) {
+  const sb = window.supabase || (typeof supabase !== "undefined" ? supabase : null);
+  const now = Date.now();
+  const userName = (myProfile && myProfile.name) || me.displayName || localStorage.getItem("tasawuq_my_name") || "عضو";
+  const userPhone = (myProfile && myProfile.phone) || "";
+  const fbType = kind === "cover" ? "profile_cover" : "profile_avatar";
 
-  if(!file) return;
+  if (!myProfile) myProfile = {};
+  myProfile[kind] = finalUrl;
 
-  const me = (typeof auth !== 'undefined' && auth && auth.currentUser) || null;
+  candUids.forEach(cId => {
+    try { localStorage.setItem("tasawuq_" + kind + "_" + cId, finalUrl); } catch(e){}
+    if (!window.sellersProfileCache) window.sellersProfileCache = {};
+    if (!window.sellersProfileCache[cId]) window.sellersProfileCache[cId] = {};
+    window.sellersProfileCache[cId][kind] = finalUrl;
+  });
 
-  if(!me){
+  let anySaved = false;
+  if (sb) {
+    const rowsWithUpdated = candUids.map(cId => ({
+      id: kind + "_" + cId,
+      type: fbType,
+      uid: cId,
+      user_name: userName,
+      user_phone: userPhone,
+      message: finalUrl,
+      created_at: now,
+      updated_at: now
+    }));
+    const { error: fbErr } = await sb.from("feedback").upsert(rowsWithUpdated, { onConflict: "id" });
+    if (!fbErr) {
+      anySaved = true;
+    } else {
+      const rowsBasic = rowsWithUpdated.map(({ updated_at, ...rest }) => rest);
+      const { error: fbErr2 } = await sb.from("feedback").upsert(rowsBasic, { onConflict: "id" });
+      if (!fbErr2) anySaved = true;
+      else console.warn("feedback media upsert error:", fbErr2);
+    }
 
-    showToast("⚠️ الرجاء تسجيل الدخول أولاً", "warn");
-
-    return;
-
+    if (kind === "avatar") {
+      try {
+        await sb.from("profiles").update({ avatar: finalUrl }).in("id", candUids);
+      } catch(e){}
+      try {
+        await sb.from("profiles").upsert({ id: me.uid, avatar: finalUrl, name: userName }, { onConflict: "id" });
+        anySaved = true;
+      } catch(e){}
+    }
   }
 
-  event.target.value = "";
+  if (typeof db !== "undefined" && db && kind === "avatar") {
+    try { await setDoc(doc(db, "profiles", me.uid), { avatar: finalUrl }, { merge: true }); } catch(e){}
+  }
 
-  // ⚡ 1. عرض فوري محلي فائق السرعة في جزء من الثانية (0ms Instant Preview)
+  if (kind === "avatar" && Array.isArray(window.allPosts)) {
+    let touchedPosts = false;
+    window.allPosts.forEach(p => {
+      if (candUids.includes(p.uid)) { p.sellerAvatar = finalUrl; touchedPosts = true; }
+    });
+    if (touchedPosts && typeof renderPosts === "function") renderPosts();
+  }
+  return anySaved;
+}
+
+async function _handleProfileMediaUpload(event, kind) {
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  if (event?.target) event.target.value = "";
+
+  const me = (typeof auth !== "undefined" && auth && auth.currentUser) || null;
+  if (!me) {
+    showToast("⚠️ الرجاء تسجيل الدخول أولاً", "warn");
+    return;
+  }
+
+  const isCover = kind === "cover";
+  const statusEl = document.getElementById(isCover ? "coverUploadStatus" : "avatarUploadStatus");
+  const setStatus = (msg, color) => {
+    if (!statusEl) return;
+    statusEl.textContent = msg;
+    if (color) statusEl.style.color = color;
+  };
+
+  if (file.type && !file.type.startsWith("image/") && !/\.(jpg|jpeg|png|webp|gif|bmp|heic|heif)$/i.test(file.name || "")) {
+    showToast("⚠️ يرجى اختيار ملف صورة صالح فقط", "warn");
+    return;
+  }
 
   const instantBlobUrl = URL.createObjectURL(file);
+  _applyProfileMediaToUI(kind, instantBlobUrl);
+  setStatus("⏳ جاري معالجة ورفع الصورة...", "#0284c7");
 
-  const editPreview = document.getElementById("editProfileCoverPreview");
+  const candUids = (typeof window.getCandidateUids === "function") ? window.getCandidateUids(me.uid) : [me.uid];
 
-  if(editPreview){
-
-    editPreview.innerHTML = `<img src="${instantBlobUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`;
-
-  }
-
-  const fbCoverArea = document.querySelector(".fbCoverArea");
-
-  if(fbCoverArea){
-
-    const img = fbCoverArea.querySelector(".fbCoverImg");
-
-    if(img) img.src = instantBlobUrl;
-
-    else {
-
-      const pattern = fbCoverArea.querySelector(".fbCoverPattern");
-
-      if(pattern) pattern.outerHTML = `<img src="${instantBlobUrl}" class="fbCoverImg" alt="غلاف البروفايل">`;
-
-    }
-
-  }
-
-  // ⚡ 2. معالجة وحفظ محلي وسحابي فوري دون أي تجميد للواجهة
   try {
+    const dataMaxSize = isCover ? 900 : 480;
+    const remoteMaxSize = isCover ? 1100 : 640;
 
-    const photoUrl = (typeof compressImageToDataUrl === 'function')
-
-      ? await compressImageToDataUrl(file, 800, 0.8)
-
-      : await compressFileToDataUrl(file, 800, 0.8);
-
-    if(photoUrl){
-
-      if(!myProfile) myProfile = {};
-      myProfile.cover = photoUrl;
-
-      const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
-      const sb = window.supabase || supabase;
-
-      candUids.forEach(cId => {
-        try { localStorage.setItem("tasawuq_cover_" + cId, photoUrl); } catch(e){}
-        if(!window.sellersProfileCache) window.sellersProfileCache = {};
-        if(!window.sellersProfileCache[cId]) window.sellersProfileCache[cId] = {};
-        window.sellersProfileCache[cId].cover = photoUrl;
-
-        if(sb){
-          sb.from("feedback").upsert({
-            id: "cover_" + cId,
-            type: "profile_cover",
-            uid: cId,
-            user_name: (myProfile && myProfile.name) || me.displayName || localStorage.getItem("tasawuq_my_name") || "عضو",
-            user_phone: (myProfile && myProfile.phone) || "",
-            message: photoUrl,
-            created_at: Date.now()
-          }, { onConflict: "id" }).catch(()=>{});
-        }
-      });
-
-      if(typeof db !== 'undefined' && db){
-        setDoc(doc(db, "profiles", me.uid), { cover: photoUrl }, { merge: true }).catch(()=>{});
-      }
-
-      showToast("✅ تم حفظ صورة الغلاف بنجاح!", "success", 2000);
-
-      // رفع غير متزامن بالخلفية لـ ImgBB دون انتظار أو تعطيل للمستخدم
-      if(typeof uploadToImgBB === 'function'){
-        uploadToImgBB(file, 1000, 0.82).then(remoteUrl => {
-          if(remoteUrl && remoteUrl.startsWith('http')){
-            myProfile.cover = remoteUrl;
-            candUids.forEach(cId => {
-              try { localStorage.setItem("tasawuq_cover_" + cId, remoteUrl); } catch(e){}
-              if(window.sellersProfileCache && window.sellersProfileCache[cId]) window.sellersProfileCache[cId].cover = remoteUrl;
-              if(sb){
-                sb.from("feedback").upsert({
-                  id: "cover_" + cId,
-                  type: "profile_cover",
-                  uid: cId,
-                  user_name: (myProfile && myProfile.name) || me.displayName || localStorage.getItem("tasawuq_my_name") || "عضو",
-                  user_phone: (myProfile && myProfile.phone) || "",
-                  message: remoteUrl,
-                  updated_at: Date.now()
-                }, { onConflict: "id" }).catch(()=>{});
-              }
-            });
-            if(typeof db !== 'undefined' && db){
-              setDoc(doc(db, "profiles", me.uid), { cover: remoteUrl }, { merge: true }).catch(()=>{});
-            }
-          }
-        }).catch(()=>{});
-      }
-
+    // 1) ضغط مضمون محلياً وحفظ فوري كـ Data URL مضغوط (<= 220KB)
+    const compactDataUrl = await compressImageToDataUrl(file, dataMaxSize, 0.80, 220000);
+    if (!compactDataUrl || !compactDataUrl.startsWith("data:")) {
+      throw new Error("تعذر قراءة أو ضغط الصورة من جهازك");
     }
 
-  } catch(e){
+    const savedLocalCloud = await _persistProfileMediaToCloud(kind, compactDataUrl, me, candUids);
+    _applyProfileMediaToUI(kind, compactDataUrl);
 
-    console.warn("Cover compress error:", e);
+    // 2) محاولة الرفع السحابي إلى ImgBB لرابط دائم سريع
+    let finalUrl = compactDataUrl;
+    if (typeof uploadToImgBB === "function") {
+      try {
+        const remoteUrl = await uploadToImgBB(file, remoteMaxSize, 0.84);
+        if (remoteUrl && remoteUrl.startsWith("http")) {
+          finalUrl = remoteUrl;
+          await _persistProfileMediaToCloud(kind, remoteUrl, me, candUids);
+          _applyProfileMediaToUI(kind, remoteUrl);
+        }
+      } catch(e) {
+        console.warn("ImgBB background upgrade skipped:", e);
+      }
+    }
 
-    showToast("⚠️ حدث خطأ أثناء معالجة صورة الغلاف", "error");
+    try { URL.revokeObjectURL(instantBlobUrl); } catch(e){}
 
+    if (finalUrl.startsWith("http") || savedLocalCloud) {
+      const okMsg = isCover ? "✅ تم رفع وحفظ صورة الغلاف بنجاح!" : "✅ تم رفع وحفظ صورتك الشخصية بنجاح!";
+      setStatus(okMsg, "#15803d");
+      showToast(okMsg, "success", 2200);
+    } else {
+      const localMsg = isCover ? "✅ تم حفظ صورة الغلاف في جهازك" : "✅ تم حفظ صورتك الشخصية";
+      setStatus(localMsg, "#15803d");
+      showToast(localMsg, "success", 2200);
+    }
+  } catch(e) {
+    console.warn("Profile media upload error:", e);
+    try { URL.revokeObjectURL(instantBlobUrl); } catch(_){}
+    setStatus("❌ تعذر رفع الصورة — حاول اختيار صورة أخرى", "#dc2626");
+    showToast("⚠️ حدث خطأ أثناء رفع الصورة: " + (e?.message || "حاول مجدداً"), "error");
   }
+}
 
+window.handleDirectProfileCoverUpload = async (event) => {
+  await _handleProfileMediaUpload(event, "cover");
 };
 
 window.openEditProfileScreen = () => {
@@ -28873,14 +29205,14 @@ window.openEditProfileScreen = () => {
             }catch(e){}
             return;
           }
-          if(item.id.startsWith("avatar") && item.message && !avatarUrl){
+          if(item.id.startsWith("avatar") && item.message && (!avatarUrl || (!avatarUrl.startsWith("http") && item.message.startsWith("http")))){
             if(!isAbdoMe && (item.message.includes("JwP60ttQ") || item.message.includes("tP2Br3hW"))) return;
             if(!myProfile) myProfile = {};
             myProfile.avatar = item.message;
             try { localStorage.setItem("tasawuq_avatar_" + me.uid, item.message); } catch(e){}
             if(editPreview) editPreview.innerHTML = `<img src="${escapeHtml(item.message)}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`;
             if(heroAvatar) heroAvatar.innerHTML = `<img src="${escapeHtml(item.message)}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`;
-          } else if(item.id.startsWith("cover") && item.message && !coverUrl){
+          } else if(item.id.startsWith("cover") && item.message && (!coverUrl || (!coverUrl.startsWith("http") && item.message.startsWith("http")))){
             if(!isAbdoMe && (item.message.includes("JwP60ttQ") || item.message.includes("tP2Br3hW"))) return;
             if(!myProfile) myProfile = {};
             myProfile.cover = item.message;
@@ -29012,145 +29344,7 @@ window.backFromEditProfile = () => {
 // رفع وحفظ الصورة الشخصية بجودة فائقة وحفظ دائم فوري 100%
 
 window.handleProfileAvatarSelected = async (event) => {
-
-  const file = event.target.files && event.target.files[0];
-
-  if(!file) return;
-
-  const me = (typeof auth !== 'undefined' && auth && auth.currentUser) || null;
-
-  if(!me){
-
-    showToast("⚠️ الرجاء تسجيل الدخول أولاً", "warn");
-
-    return;
-
-  }
-
-  event.target.value = "";
-
-  // ⚡ 1. عرض فوري محلي 0ms دون أي انتظار (0ms Instant Preview)
-
-  const instantBlobUrl = URL.createObjectURL(file);
-
-  const imgHtml = `<img src="${instantBlobUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:inherit">`;
-
-  const editPreview = document.getElementById("editProfileAvatarPreview");
-
-  const heroAvatar = document.getElementById("accHeroAvatar") || document.getElementById("accountAvatar");
-
-  const circleAvatar = document.getElementById("accountAvatarCircle");
-
-  if(editPreview) editPreview.innerHTML = imgHtml;
-
-  if(heroAvatar) heroAvatar.innerHTML = imgHtml;
-
-  if(circleAvatar) circleAvatar.innerHTML = `<img src="${instantBlobUrl}" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`;
-
-  const fbAvatar = document.querySelector(".fbAvatarWrapper");
-
-  if(fbAvatar){
-
-    fbAvatar.innerHTML = imgHtml + `<div class="fbAvatarEditBadge" title="تغيير الصورة">📷</div>`;
-
-  }
-
-  const statusEl = document.getElementById("avatarUploadStatus");
-
-  if(statusEl) statusEl.textContent = "⏳ جاري حفظ الصورة في حسابك...";
-
-  // ⚡ 2. معالجة محلية فورية في 30 ميلي ثانية فقط دون انتظار شبكي
-  try {
-
-    const photoUrl = (typeof compressImageToDataUrl === 'function')
-
-      ? await compressImageToDataUrl(file, 400, 0.8)
-
-      : await compressFileToDataUrl(file, 400, 0.8);
-
-    if(photoUrl){
-
-      if(!myProfile) myProfile = {};
-      myProfile.avatar = photoUrl;
-
-      const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
-      const sb = window.supabase || supabase;
-
-      candUids.forEach(cId => {
-        try { localStorage.setItem("tasawuq_avatar_" + cId, photoUrl); } catch(e){}
-        if(!window.sellersProfileCache) window.sellersProfileCache = {};
-        if(!window.sellersProfileCache[cId]) window.sellersProfileCache[cId] = {};
-        window.sellersProfileCache[cId].avatar = photoUrl;
-
-        if(sb){
-          sb.from("profiles").upsert({
-            id: cId,
-            avatar: photoUrl,
-            name: (myProfile && myProfile.name) || me.displayName || localStorage.getItem("tasawuq_my_name") || "عضو"
-          }, { onConflict: "id" }).catch(()=>{});
-
-          sb.from("feedback").upsert({
-            id: "avatar_" + cId,
-            type: "profile_avatar",
-            uid: cId,
-            user_name: (myProfile && myProfile.name) || me.displayName || localStorage.getItem("tasawuq_my_name") || "عضو",
-            user_phone: (myProfile && myProfile.phone) || "",
-            message: photoUrl,
-            created_at: Date.now()
-          }, { onConflict: "id" }).catch(()=>{});
-        }
-      });
-
-      if(typeof db !== 'undefined' && db){
-        setDoc(doc(db, "profiles", me.uid), { avatar: photoUrl }, { merge: true }).catch(()=>{});
-      }
-
-      if(statusEl) statusEl.textContent = "✅ تم حفظ صورتك الشخصية بنجاح!";
-      showToast("✅ تم حفظ صورتك الشخصية بنجاح!", "success", 2000);
-
-      // رفع غير متزامن بالخلفية لـ ImgBB دون انتظار أو تعطيل للمستخدم
-      if(typeof uploadToImgBB === 'function'){
-        uploadToImgBB(file, 600, 0.82).then(remoteUrl => {
-          if(remoteUrl && remoteUrl.startsWith('http')){
-            myProfile.avatar = remoteUrl;
-            candUids.forEach(cId => {
-              try { localStorage.setItem("tasawuq_avatar_" + cId, remoteUrl); } catch(e){}
-              if(window.sellersProfileCache && window.sellersProfileCache[cId]) window.sellersProfileCache[cId].avatar = remoteUrl;
-              if(sb){
-                sb.from("profiles").upsert({ id: cId, avatar: remoteUrl }, { onConflict: "id" }).catch(()=>{});
-                sb.from("feedback").upsert({
-                  id: "avatar_" + cId,
-                  type: "profile_avatar",
-                  uid: cId,
-                  user_name: (myProfile && myProfile.name) || me.displayName || localStorage.getItem("tasawuq_my_name") || "عضو",
-                  message: remoteUrl,
-                  updated_at: Date.now()
-                }, { onConflict: "id" }).catch(()=>{});
-              }
-            });
-            if(typeof db !== 'undefined' && db){
-              setDoc(doc(db, "profiles", me.uid), { avatar: remoteUrl }, { merge: true }).catch(()=>{});
-            }
-            if(Array.isArray(window.allPosts)){
-              window.allPosts.forEach(p => {
-                if(candUids.includes(p.uid)) p.sellerAvatar = remoteUrl;
-              });
-              if(typeof renderPosts === 'function') renderPosts();
-            }
-          }
-        }).catch(()=>{});
-      }
-
-    }
-
-  } catch(e){
-
-    console.warn("Avatar processing error:", e);
-
-    showToast("⚠️ حدث خطأ أثناء حفظ صورتك الشخصية", "error");
-
-  }
-
+  await _handleProfileMediaUpload(event, "avatar");
 };
 
 // حفظ جميع بيانات الملف الشخصي (الاسم، المعرف، الهاتف)
@@ -29642,8 +29836,7 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
   const box = document.getElementById("chatMessagesBox");
   let tempDiv = null;
   if(box && tempHtml){
-    const emptyNotice = box.querySelector(".reportsEmpty, div[style*='text-align:center']");
-    if(emptyNotice) box.innerHTML = "";
+    _clearChatEmptyState(box);
     tempDiv = document.createElement("div");
     tempDiv.className = "chatBubble outgoing";
     tempDiv.setAttribute("data-temp", "1");
@@ -29654,10 +29847,11 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
     box.appendChild(tempDiv);
     box.scrollTop = box.scrollHeight;
   }
+  const now = Date.now();
+  const sb = window.supabase || supabase;
+  let insertedMsg = null;
   try{
-    const now = Date.now();
-    const sb = window.supabase || supabase;
-    const { data: insertedMsg, error: msgErr } = await sb.from("chat_messages").insert({
+    const { data: insData, error: msgErr } = await sb.from("chat_messages").insert({
       conv_id: activeChat.convId,
       sender_uid: canonicalMyUid,
       sender_name: senderName,
@@ -29668,22 +29862,40 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
       created_at: now
     }).select().single();
     if(msgErr) throw msgErr;
-    try {
-      if (_chatChannel) {
-        _chatChannel.send({ type: "broadcast", event: "new_msg", payload: insertedMsg });
-      }
-    } catch(e){}
-    if(tempDiv){
-      tempDiv.removeAttribute("data-temp");
-      if(insertedMsg && insertedMsg.id){
-        tempDiv.setAttribute("data-msg-key", 'id_' + insertedMsg.id);
-        tempDiv.setAttribute("data-msg-id", insertedMsg.id);
-        _attachBubbleEvents(tempDiv);
-      }
-      if(renderedHtml){
-        tempDiv.innerHTML = `${quoteHtml}${renderedHtml}<div class="chatTime"><span class="chatCheck sent" title="تم الإرسال">✓✓</span>${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>`;
+    insertedMsg = insData;
+  } catch(e){
+    if(tempDiv) tempDiv.remove();
+    showToast("تعذر الإرسال: " + (e?.message || "خطأ غير متوقع"), "error");
+    return false;
+  }
+
+  try {
+    if (_chatChannel && insertedMsg) {
+      _chatChannel.send({ type: "broadcast", event: "new_msg", payload: insertedMsg });
+    }
+  } catch(e){}
+  if(tempDiv){
+    tempDiv.removeAttribute("data-temp");
+    if(insertedMsg && insertedMsg.id){
+      tempDiv.setAttribute("data-msg-key", 'id_' + insertedMsg.id);
+      tempDiv.setAttribute("data-msg-id", insertedMsg.id);
+      _attachBubbleEvents(tempDiv);
+    }
+    if(renderedHtml){
+      tempDiv.innerHTML = `${quoteHtml}${renderedHtml}<div class="chatTime"><span class="chatCheck sent" title="تم الإرسال">✓✓</span>${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>`;
+    }
+  }
+  try {
+    if(insertedMsg){
+      const cKey = "tasawuq_chat_cache_" + activeChat.convId;
+      const cur = JSON.parse(localStorage.getItem(cKey) || "[]");
+      if(!cur.some(x => x.id === insertedMsg.id)){
+        cur.push(insertedMsg);
+        _saveChatCacheSafe(activeChat.convId, cur);
       }
     }
+  } catch(e){}
+  try {
     const p1 = [canonicalMyUid, canonicalTargetUid].sort()[0];
     const p2 = [canonicalMyUid, canonicalTargetUid].sort()[1];
     _onConversationUpdated({
@@ -29706,12 +29918,8 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
       last_sender_name: senderName,
       updated_at: now
     });
-    return true;
-  } catch(e){
-    if(tempDiv) tempDiv.remove();
-    showToast("تعذر الإرسال: " + (e?.message || "خطأ غير متوقع"), "error");
-    return false;
-  }
+  } catch(e){}
+  return true;
 }
 
 function _renderChatPhotoPreviewModal(){
@@ -30445,11 +30653,15 @@ export function startChatPushRealtimeListener(myUid){
 
   const processedEventIds = new Set();
   const sb = window.supabase || supabase;
-  let _lastNotifPollTs = Date.now();
+  let _lastNotifPollTs = Math.max(Number(localStorage.getItem("tasawuq_last_notif_poll_ts") || "0"), Date.now() - 120000);
+  const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
 
   const _triggerNotification = (msg) => {
-    if(!msg || processedEventIds.has(msg.id)) return;
-    if(msg.id) processedEventIds.add(msg.id);
+    if(!msg) return;
+    const msgKey = msg.id ? ("id_" + msg.id) : (String(msg.created_at || "") + "_" + String(msg.sender_uid || "") + "_" + String(msg.conv_id || ""));
+    if(processedEventIds.has(msgKey)) return;
+    processedEventIds.add(msgKey);
+    if(candUids.includes(msg.sender_uid)) return;
 
     // فحص إشارة الاتصال
     if(msg.text && typeof msg.text === 'string' && msg.text.startsWith('[CALL_SIGNAL:')){
@@ -30464,7 +30676,31 @@ export function startChatPushRealtimeListener(myUid){
       return;
     }
 
-    const isActiveHere = window._activeChat && window._activeChat.convId === msg.conv_id && !document.hidden;
+    // حفظ فوري للرسالة الواردة لضمان ظهورها مباشرة فور فتح المحادثة
+    _recordRecentLiveMsg(msg);
+    if(msg.conv_id){
+      try {
+        const cKey = "tasawuq_chat_cache_" + msg.conv_id;
+        const cur = JSON.parse(localStorage.getItem(cKey) || "[]");
+        if(!msg.id || !cur.some(x => x.id === msg.id)){
+          cur.push(msg);
+          _saveChatCacheSafe(msg.conv_id, cur);
+        }
+      } catch(e){}
+    }
+
+    const ac = window._activeChat;
+    const matchesOpenChat = !!(ac && (
+      ac.convId === msg.conv_id
+      || (Array.isArray(ac.activeRoomIds) && ac.activeRoomIds.includes(msg.conv_id))
+      || (Array.isArray(ac.targetCandUids) && ac.targetCandUids.includes(msg.sender_uid))
+    ));
+    const isActiveHere = !!(matchesOpenChat && !document.hidden);
+
+    if(matchesOpenChat && typeof window._activeChatIncomingHandler === "function"){
+      try { window._activeChatIncomingHandler(msg, true); } catch(e){}
+    }
+
     if(!isActiveHere){
       // 1. صوت التنبيه الفوري
       if(typeof playChatNotificationSound === 'function') playChatNotificationSound();
@@ -30472,21 +30708,33 @@ export function startChatPushRealtimeListener(myUid){
       // 2. تحديث عداد الرسائل والشارات
       if(typeof updateGlobalUnreadChatCount === 'function') updateGlobalUnreadChatCount();
 
+      const previewMsg = (typeof _getMessagePreviewLabel === "function")
+        ? (_getMessagePreviewLabel(msg.text || "") || "رسالة جديدة")
+        : (msg.text || "رسالة جديدة");
+
       if(typeof _onConversationUpdated === 'function'){
+        const p1 = [msg.sender_uid, msg.receiver_uid || myUid].filter(Boolean).sort()[0];
+        const p2 = [msg.sender_uid, msg.receiver_uid || myUid].filter(Boolean).sort()[1];
         _onConversationUpdated({
           conv_id: msg.conv_id,
-          last_message: msg.text || (msg.audio_url ? "🎙️ رسالة صوتية" : (msg.image_url ? "📷 صورة" : "رسالة جديدة")),
+          p1,
+          p2,
+          last_message: previewMsg,
           last_sender_uid: msg.sender_uid,
           last_sender_name: msg.sender_name,
           updated_at: Number(msg.created_at) || Date.now()
         });
       }
 
-      // 3. إشعار تفاعلي داخل التطبيق (Toast)
+      // 3. إشعار تفاعلي قابل للنقر داخل التطبيق يفتح المحادثة مباشرة
       const senderTitle = msg.sender_name || 'رسالة جديدة';
-      const cleanBody = (msg.text || "وصلتك رسالة جديدة").replace('[صورة] ', '📷 صورة: ').slice(0, 70);
+      const cleanBody = previewMsg.slice(0, 70);
       if(typeof showToast === 'function') {
-        showToast(`💬 ${senderTitle}: ${cleanBody}`, "info", 5000);
+        showToast(`💬 ${senderTitle}: ${cleanBody}`, "info", 5500, () => {
+          if(typeof window.openChatWithSeller === "function" && msg.sender_uid){
+            window.openChatWithSeller(msg.sender_uid, msg.post_id || null, msg.store_id || null, senderTitle, false, msg.conv_id || null);
+          }
+        });
       }
 
       // 4. إشعار مباشر على شاشة الهاتف وشاشة القفل
@@ -30502,7 +30750,6 @@ export function startChatPushRealtimeListener(myUid){
   };
 
   try {
-    const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
     const channels = [];
 
     // أ) الاستماع عبر قنوات البث الفوري المباشر (Broadcast) و Postgres Changes
@@ -30538,23 +30785,28 @@ export function startChatPushRealtimeListener(myUid){
       } catch(e){}
     }
 
-    // ج) نبض احتياطي ذكي كل 3.5 ثانية لجلب أي رسائل واردة في الخلفية في حال انقطاع الـ WebSocket
+    // ج) نبض احتياطي ذكي كل 3 ثوانٍ لجلب أي رسائل واردة في الخلفية في حال انقطاع الـ WebSocket
     const bgPollInterval = setInterval(async () => {
       try {
+        const sinceTs = Math.max(0, _lastNotifPollTs - 2000);
         const { data: newMsgs } = await sb
           .from("chat_messages")
           .select("*")
           .in("receiver_uid", candUids)
-          .gt("created_at", _lastNotifPollTs)
-          .order("created_at", { ascending: false })
-          .limit(10);
+          .gt("created_at", sinceTs)
+          .order("created_at", { ascending: true })
+          .limit(20);
 
         if(newMsgs && newMsgs.length > 0){
-          _lastNotifPollTs = Math.max(...newMsgs.map(m => Number(m.created_at) || 0), _lastNotifPollTs);
+          const maxTs = Math.max(...newMsgs.map(m => Number(m.created_at) || 0));
+          if(maxTs > _lastNotifPollTs){
+            _lastNotifPollTs = maxTs;
+            try { localStorage.setItem("tasawuq_last_notif_poll_ts", String(maxTs)); } catch(e){}
+          }
           newMsgs.forEach(m => _triggerNotification(m));
         }
       } catch(e){}
-    }, 3500);
+    }, 3000);
 
     _chatPushUnsub = () => {
       channels.forEach(ch => { try { sb.removeChannel(ch); } catch(e){} });
@@ -30880,9 +31132,7 @@ async function uploadAndSendVoiceMessage(blob, durationSec){
 
   if(box){
 
-    const emptyNotice = box.querySelector(".reportsEmpty, div[style*='text-align:center']");
-
-    if(emptyNotice) box.innerHTML = "";
+    _clearChatEmptyState(box);
 
     tempDiv = document.createElement("div");
 
@@ -30910,121 +31160,92 @@ async function uploadAndSendVoiceMessage(blob, durationSec){
     reader.readAsDataURL(blob);
 
     reader.onloadend = async () => {
-
-      const base64Audio = reader.result;
-
+      let insertedMsg = null;
       const now = Date.now();
+      const base64Audio = reader.result;
+      try {
+        const rawVoiceText = `[صوت:${durationSec || 1}] ` + base64Audio;
+        const textPayload = replyObj
+          ? `[REPLY:${replyObj.id}|${replyObj.sender}|${replyObj.snippet}]\n${rawVoiceText}`
+          : rawVoiceText;
 
-      const rawVoiceText = `[صوت:${durationSec || 1}] ` + base64Audio;
-      const textPayload = replyObj
-        ? `[REPLY:${replyObj.id}|${replyObj.sender}|${replyObj.snippet}]\n${rawVoiceText}`
-        : rawVoiceText;
+        if(tempDiv) tempDiv.setAttribute("data-msg-text", textPayload);
 
-      if(tempDiv) tempDiv.setAttribute("data-msg-text", textPayload);
+        const sb = window.supabase || supabase;
 
-      const sb = window.supabase || supabase;
+        const { data: insData, error: msgErr } = await sb.from("chat_messages").insert({
+          conv_id: convId,
+          sender_uid: canonicalMyUid,
+          sender_name: senderName,
+          receiver_uid: canonicalTargetUid,
+          text: textPayload,
+          post_id: activeChat.postId,
+          store_id: activeChat.storeId,
+          created_at: now
+        }).select().single();
 
-      const { data: insertedMsg, error: msgErr } = await sb.from("chat_messages").insert({
-
-        conv_id: convId,
-
-        sender_uid: canonicalMyUid,
-
-        sender_name: senderName,
-
-        receiver_uid: canonicalTargetUid,
-
-        text: textPayload,
-
-        post_id: activeChat.postId,
-
-        store_id: activeChat.storeId,
-
-        created_at: now
-
-      }).select().single();
-
-      if(msgErr) throw msgErr;
+        if(msgErr) throw msgErr;
+        insertedMsg = insData;
+      } catch(err){
+        if(tempDiv) tempDiv.remove();
+        showToast("تعذر إرسال الصوت: " + (err?.message || "خطأ"), "error");
+        return;
+      }
 
       if(tempDiv){
-
         tempDiv.removeAttribute("data-temp");
-
         if(insertedMsg && insertedMsg.id){
-
           tempDiv.setAttribute("data-msg-key", 'id_' + insertedMsg.id);
-
           tempDiv.setAttribute("data-msg-id", insertedMsg.id);
-
           _attachBubbleEvents(tempDiv);
-
         }
-
         tempDiv.innerHTML = `${quoteHtml}
-
           <div style="display:flex;align-items:center;gap:8px">
-
             <span style="font-size:20px">🎙️</span>
-
             <audio controls style="max-width:210px;height:36px;outline:none">
-
               <source src="${base64Audio}" type="audio/webm">
-
             </audio>
-
           </div>
-
           <div class="chatTime"><span style="opacity:0.85;margin-inline-end:3px">✓✓</span>${new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</div>
-
         `;
-
       }
 
-      // تحديث ملخص المحادثة لصندوق الرسائل
+      try {
+        if (_chatChannel && insertedMsg) {
+          _chatChannel.send({ type: "broadcast", event: "new_msg", payload: insertedMsg });
+        }
+      } catch(e){}
 
-      const p1 = [canonicalMyUid, canonicalTargetUid].sort()[0];
+      try {
+        const p1 = [canonicalMyUid, canonicalTargetUid].sort()[0];
+        const p2 = [canonicalMyUid, canonicalTargetUid].sort()[1];
+        _onConversationUpdated({
+          conv_id: convId,
+          p1,
+          p2,
+          participant_uids: [canonicalMyUid, canonicalTargetUid],
+          last_message: "🎙️ رسالة صوتية",
+          last_sender_uid: canonicalMyUid,
+          last_sender_name: senderName,
+          updated_at: now
+        });
+        await (window.supabase || supabase).from("chat_conversations").upsert({
+          conv_id: convId,
+          p1,
+          p2,
+          participant_uids: [canonicalMyUid, canonicalTargetUid],
+          last_message: "🎙️ رسالة صوتية",
+          last_sender_uid: me.uid,
+          last_sender_name: senderName,
+          updated_at: now
+        });
+      } catch(e){}
 
-      const p2 = [canonicalMyUid, canonicalTargetUid].sort()[1];
-
-      _onConversationUpdated({
-        conv_id: convId,
-        p1: p1,
-        p2: p2,
-        participant_uids: [canonicalMyUid, canonicalTargetUid],
-        last_message: "🎙️ رسالة صوتية",
-        last_sender_uid: canonicalMyUid,
-        last_sender_name: senderName,
-        updated_at: now
-      });
-
-      await sb.from("chat_conversations").upsert({
-
-        conv_id: convId,
-
-        p1: p1,
-
-        p2: p2,
-
-        participant_uids: [canonicalMyUid, canonicalTargetUid],
-
-        last_message: "🎙️ رسالة صوتية",
-
-        last_sender_uid: me.uid,
-
-        last_sender_name: senderName,
-
-        updated_at: now
-
-      });
-
-      // إشعار فوري
-
-      if(typeof dispatchChatPushNotification === 'function'){
-
-        dispatchChatPushNotification(activeChat.targetUid, senderName, "🎙️ أرسل لك رسالة صوتية", convId);
-
-      }
-
+      try {
+        if(typeof dispatchChatPushNotification === 'function'){
+          dispatchChatPushNotification(activeChat.targetUid, senderName, "🎙️ أرسل لك رسالة صوتية", convId);
+        }
+      } catch(e){}
     };
 
   } catch(e){
@@ -34962,9 +35183,8 @@ export async function refreshActiveChat(manual = false){
   }
 
   try {
-    if(typeof fetchChatMessages === 'function'){
-      await fetchChatMessages(convId);
-    }
+    window._chatLoadSeq = (window._chatLoadSeq || 0) + 1;
+    await _loadChatIntoBox(convId, window._chatLoadSeq);
     if(manual) showToast("تم تحديث الرسائل بنجاح 🔄", "success", 1200);
   } catch(e){
     console.warn("refreshActiveChat error:", e);
@@ -36347,8 +36567,9 @@ export function handleUrlRouting(isHashChange = false){
       if(rawTarget && typeof window.openChatWithSeller === 'function'){
         if(rawTarget.includes('_')){
           const myUid = auth.currentUser ? auth.currentUser.uid : '';
+          const myCands = (typeof window.getCandidateUids === 'function' && myUid) ? window.getCandidateUids(myUid) : [myUid];
           const parts = rawTarget.split('_');
-          const otherUid = parts[0] === myUid ? parts[1] : parts[0];
+          const otherUid = parts.find(pt => pt && !myCands.includes(pt)) || (parts[0] === myUid ? parts[1] : parts[0]);
           window.openChatWithSeller(otherUid, null, null, null, true, rawTarget);
         } else {
           window.openChatWithSeller(rawTarget, null, null, null, true);
