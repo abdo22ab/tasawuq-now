@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=262').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=264').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -1658,8 +1658,6 @@ window.openInbox = window.openInbox || function() {
 <input id="directLogoFileInput" type="file" accept="image/*" class="hidden" onchange="handleDirectLogoUpload(event)">
 
 <input id="directCoverFileInput" type="file" accept="image/*" class="hidden" onchange="handleDirectCoverUpload(event)">
-
-<input id="directProfileCoverInput" type="file" accept="image/*" class="hidden" onchange="handleDirectProfileCoverUpload(event)">
 
 <button class="btnMain" id="editStoreSubmitBtn" onclick="saveStoreEdits()" style="background:#16a34a">💾 حفظ التعديلات</button>
 <button type="button" class="btnGhost" id="editStoreDeleteBtn" onclick="deleteStore(editStoreCurrentId)" style="color:#ef4444;border:1.5px solid #fca5a5;margin-top:10px;font-weight:800;background:#fff5f5">🗑️ حذف هذا المتجر بالكامل</button>
@@ -3345,7 +3343,7 @@ window.openInbox = window.openInbox || function() {
 
     <div style="background:var(--card);border:1.5px solid var(--border);border-radius:16px;padding:18px 16px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.03)">
 
-      <div style="position:relative;width:96px;height:96px;margin:0 auto 12px;border-radius:28px;background:linear-gradient(135deg,#e0f2fe,#bae6fd);border:3px solid #38bdf8;display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 6px 16px rgba(56,189,248,0.25);cursor:pointer" onclick="document.getElementById('profileAvatarInput').click()">
+      <div style="position:relative;width:96px;height:96px;margin:0 auto 12px;border-radius:28px;background:linear-gradient(135deg,#e0f2fe,#bae6fd);border:3px solid #38bdf8;display:flex;align-items:center;justify-content:center;overflow:hidden;box-shadow:0 6px 16px rgba(56,189,248,0.25);cursor:pointer" onclick="triggerProfileAvatarChange()">
 
         <div id="editProfileAvatarPreview" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:42px;overflow:hidden">👤</div>
 
@@ -3353,9 +3351,7 @@ window.openInbox = window.openInbox || function() {
 
       </div>
 
-      <input type="file" id="profileAvatarInput" accept="image/*" style="display:none" onchange="handleProfileAvatarSelected(event)">
-
-      <button type="button" class="btnGhost" onclick="document.getElementById('profileAvatarInput').click()" style="margin:0 auto;display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:8px 16px;background:#f0f9ff;color:#0284c7;border:1px dashed #38bdf8;border-radius:10px;font-weight:800;cursor:pointer">
+      <button type="button" class="btnGhost" onclick="triggerProfileAvatarChange()" style="margin:0 auto;display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:8px 16px;background:#f0f9ff;color:#0284c7;border:1px dashed #38bdf8;border-radius:10px;font-weight:800;cursor:pointer">
 
         <span>📷</span> تغيير الصورة الشخصية
 
@@ -3369,17 +3365,19 @@ window.openInbox = window.openInbox || function() {
 
     <div style="background:var(--card);border:1.5px solid var(--border);border-radius:16px;padding:14px 16px;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.03)">
 
-      <div style="position:relative;width:100%;height:100px;margin:0 auto 10px;border-radius:12px;background:linear-gradient(135deg,#e0f2fe,#bae6fd);border:2px dashed #38bdf8;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer" onclick="document.getElementById('directProfileCoverInput').click()">
+      <div style="position:relative;width:100%;height:100px;margin:0 auto 10px;border-radius:12px;background:linear-gradient(135deg,#e0f2fe,#bae6fd);border:2px dashed #38bdf8;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer" onclick="triggerProfileCoverChange()">
 
         <div id="editProfileCoverPreview" style="width:100%;height:100%;display:flex;align-items:center;justify-content:center;font-size:13px;font-weight:800;color:#0284c7;overflow:hidden">🌄 اضغط لاختيار صورة غلاف لملفك الشخصي</div>
 
       </div>
 
-      <button type="button" class="btnGhost" onclick="document.getElementById('directProfileCoverInput').click()" style="margin:0 auto;display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:8px 16px;background:#f0f9ff;color:#0284c7;border:1px dashed #38bdf8;border-radius:10px;font-weight:800;cursor:pointer">
+      <button type="button" class="btnGhost" onclick="triggerProfileCoverChange()" style="margin:0 auto;display:inline-flex;align-items:center;gap:6px;font-size:13px;padding:8px 16px;background:#f0f9ff;color:#0284c7;border:1px dashed #38bdf8;border-radius:10px;font-weight:800;cursor:pointer">
 
         <span>🌄</span> تغيير صورة غلاف الحساب
 
       </button>
+
+      <div id="coverUploadStatus" style="font-size:11.5px;color:var(--muted);margin-top:6px">اضغط لاختيار صورة غلاف جديدة من جهازك</div>
 
     </div>
 
@@ -4096,7 +4094,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=287"></script>
+<script type="module" src="app.js?v=289"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
@@ -4662,6 +4660,10 @@ window.openInbox = window.openInbox || function() {
   } catch(e){}
 })();
 </script>
+
+<!-- حقول اختيار الصورة الشخصية والغلاف خارج النوافذ المخفية لضمان الاستجابة 100% على كل الأجهزة -->
+<input type="file" id="profileAvatarInput" accept="image/*" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleProfileAvatarSelected(event)">
+<input type="file" id="directProfileCoverInput" accept="image/*" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleDirectProfileCoverUpload(event)">
 
 </body>
 
