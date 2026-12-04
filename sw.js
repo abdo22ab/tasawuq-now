@@ -1,5 +1,5 @@
 // تسوق الآن - Service Worker للعمل أوفلاين ومتوافق مع معايير PWA
-const CACHE_NAME = 'tasawuq-cache-v142';
+const CACHE_NAME = 'tasawuq-cache-v144';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
