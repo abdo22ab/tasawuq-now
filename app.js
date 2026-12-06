@@ -3813,11 +3813,13 @@ window.formatKmText = formatKmText;
 
 // إحداثيات الإعلان أو البائع داخل المدينة
 
-function getItemCoords(item, indexSeed = 0) {
+function getItemCoords(item, indexSeed = 0, exactOnly = false) {
 
-  if (item && item.lat != null && item.lng != null && !isNaN(item.lat)) {
+  const rawLat = item?.lat ?? item?.specs?.lat;
+  const rawLng = item?.lng ?? item?.specs?.lng;
+  if (item && rawLat != null && rawLng != null && !isNaN(rawLat) && !isNaN(rawLng)) {
 
-    return { lat: Number(item.lat), lng: Number(item.lng) };
+    return { lat: Number(rawLat), lng: Number(rawLng), source: "gps" };
 
   }
 
@@ -3826,6 +3828,10 @@ function getItemCoords(item, indexSeed = 0) {
   const base = (typeof window.getLibyaCityCoords === 'function' ? window.getLibyaCityCoords(cityName) : null) || LIBYA_CITY_COORDS[cityName] || null;
 
   if (!base) return null;
+
+  if (exactOnly) {
+    return { lat: base.lat, lng: base.lng, source: "city" };
+  }
 
   // توزيع واقعي داخل نطاق المدينة
 
@@ -3839,7 +3845,7 @@ function getItemCoords(item, indexSeed = 0) {
 
   const offsetLng = (((seed * 13) % 25) - 12) * 0.0018;
 
-  return { lat: base.lat + offsetLat, lng: base.lng + offsetLng };
+  return { lat: base.lat + offsetLat, lng: base.lng + offsetLng, source: "city" };
 
 }
 
@@ -4320,7 +4326,8 @@ function updateGpsUI() {
 
   }
 
-  if (typeof renderNearbyUsers === "function") renderNearbyUsers();
+  const nuo = document.getElementById("nearbyUsersOverlay");
+  if (nuo && !nuo.classList.contains("hidden") && typeof renderNearbyUsers === "function") renderNearbyUsers();
 
   if (typeof renderNearbyAds === "function") renderNearbyAds();
 
@@ -4611,190 +4618,388 @@ window.openSellerProfile = function(uid) {
 
 /* ============================================
 
-   👥 عرض الأشخاص والبائعين القريبين منك
+   👥 شاشة أشخاص قريبون عليك (حساب حقيقي 100% بالكيلومترات والأمتار)
 
    ============================================ */
 
+window._nearbyUsersFilter = "all";
+window._nearbyUsersDataset = [];
+
+function _computeNearbyPersonDistance(myLoc, person) {
+  const theirCoords = person.coords;
+  const theirCity = (person.city || "").trim();
+  const sameCity = !!(myLoc && myLoc.city && theirCity && window.normalizeArabicCity(myLoc.city) === window.normalizeArabicCity(theirCity));
+  const distKm = (myLoc && myLoc.lat != null && myLoc.lng != null && theirCoords && theirCoords.lat != null && theirCoords.lng != null)
+    ? calcHaversineKm(myLoc.lat, myLoc.lng, theirCoords.lat, theirCoords.lng)
+    : null;
+  const isExactGps = !!(myLoc && myLoc.hasRealGps && theirCoords && theirCoords.source === "gps" && distKm != null);
+  return { distKm, sameCity, isExactGps };
+}
+
+function _renderNearbyUsersListUI() {
+  const listEl = document.getElementById("nearbyUsersModalList");
+  const locTextEl = document.getElementById("nearbyUsersLocText");
+  if (!listEl) return;
+
+  const eff = (typeof window.getUserEffectiveLocation === "function")
+    ? window.getUserEffectiveLocation()
+    : { city: "", lat: null, lng: null, hasRealGps: false };
+
+  if (locTextEl) {
+    if (eff.hasRealGps) {
+      const areaTxt = (window.userGpsCoords && window.userGpsCoords.area && window.userGpsCoords.area !== eff.city) ? ` — ${window.userGpsCoords.area}` : "";
+      const accTxt = (window.userGpsCoords && window.userGpsCoords.accuracy) ? ` (دقة ~${window.userGpsCoords.accuracy}م)` : "";
+      locTextEl.innerHTML = `<span style="color:#15803d">موقعك بالـ GPS: ${escapeHtml(eff.city || "موقعك الحالي")}${escapeHtml(areaTxt)}</span> <span style="font-size:11px;color:var(--muted)">${escapeHtml(accTxt)}</span>`;
+    } else if (eff.city) {
+      locTextEl.innerHTML = `<span style="color:#0369a1">موقعك المحدد: ${escapeHtml(eff.city)}</span> <span style="font-size:11px;color:var(--muted)">— اضغط "تحديث GPS" لحساب الأمتار بدقة</span>`;
+    } else {
+      locTextEl.innerHTML = `<span style="color:#d97706">لم يتم تحديد موقعك بعد — اضغط "تحديث GPS" في الأعلى لترتيب الأقرب لك بدقة</span>`;
+    }
+  }
+
+  const allPeople = Array.isArray(window._nearbyUsersDataset) ? window._nearbyUsersDataset : [];
+  const filterMode = window._nearbyUsersFilter || "all";
+
+  const filtered = allPeople.filter(u => {
+    if (filterMode === "5") return u.distKm != null && u.distKm <= 5;
+    if (filterMode === "25") return u.distKm != null && u.distKm <= 25;
+    if (filterMode === "city") return u.sameCity || (u.distKm != null && u.distKm <= 25);
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `
+      <div style="text-align:center;padding:42px 20px;background:var(--card);border-radius:16px;border:1.5px solid var(--border);margin-top:8px">
+        <div style="font-size:38px;margin-bottom:8px">📍</div>
+        <div style="font-weight:900;font-size:14.5px;color:var(--text);margin-bottom:6px">لا يوجد أشخاص ضمن هذا النطاق حالياً</div>
+        <div style="font-size:12px;color:var(--muted);margin-bottom:14px">جرّب اختيار "الكل" أو اضغط "تحديث GPS" لتحديث موقعك الفعلي.</div>
+        <button type="button" class="btnMain" style="max-width:210px;margin:auto;font-size:12.5px;padding:9px" onclick="setNearbyUsersRadiusFilter('all', document.querySelector('.nearbyFilterPill[data-radius=all]'))">عرض جميع الأشخاص</button>
+      </div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered.map(u => {
+    const initial = escapeHtml((u.name || "ب").trim()[0] || "👤");
+    const isOnline = (typeof window._isUserOnlineNow === "function") ? window._isUserOnlineNow(u.uid) : false;
+    const areaLine = [u.city, (u.area && u.area !== u.city ? u.area : "")].filter(Boolean).join(" — ");
+
+    let distBadgeHtml = "";
+    if (u.isExactGps && u.distKm != null) {
+      distBadgeHtml = `<span class="nearbyGpsTag">📍 يبعد ${escapeHtml(formatKmText(u.distKm))} • GPS</span>`;
+    } else if (u.sameCity) {
+      distBadgeHtml = `<span class="nearbyCityTag">📍 في مدينتك (${escapeHtml(u.city || eff.city)})</span>`;
+    } else if (u.distKm != null) {
+      distBadgeHtml = `<span class="nearbyCityTag">📍 يبعد ~${escapeHtml(formatKmText(u.distKm))}${u.city ? " • " + escapeHtml(u.city) : ""}</span>`;
+    } else if (u.city) {
+      distBadgeHtml = `<span class="nearbyCityTag">🏙️ ${escapeHtml(u.city)}</span>`;
+    }
+
+    const safeUid = escapeHtml(u.uid);
+    const safeName = escapeHtml(u.name);
+    const subParts = [];
+    if (areaLine) subParts.push(escapeHtml(areaLine));
+    if (u.adsCount > 0) subParts.push(`${u.adsCount} إعلان نشط`);
+    else if (u.storeName) subParts.push(`🏪 ${escapeHtml(u.storeName)}`);
+
+    return `
+      <div class="nearbyPersonRow" onclick="openSeller('${safeUid}')">
+        <div class="nearbyPersonAvatar">
+          ${u.avatar ? `<img src="${escapeHtml(u.avatar)}" style="width:100%;height:100%;object-fit:cover;border-radius:50%" loading="lazy" onerror="this.parentElement.textContent='${initial}'">` : initial}
+          ${isOnline ? '<span class="inboxOnlineDot" title="متصل الآن"></span>' : ''}
+        </div>
+        <div style="flex:1;min-width:0">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            <span style="font-weight:900;font-size:14px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${safeName}</span>
+            ${u.username ? `<span style="font-size:11px;color:#0284c7;font-weight:700">@${escapeHtml(u.username)}</span>` : ''}
+          </div>
+          <div style="margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+            ${distBadgeHtml}
+          </div>
+          ${subParts.length ? `<div style="font-size:11.5px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${subParts.join(" • ")}</div>` : ''}
+        </div>
+        <div class="nearbyPersonActions" onclick="event.stopPropagation()">
+          <button type="button" class="nearbyPersonBtn chat" onclick="openChatWithSeller('${safeUid}', null, ${u.storeId ? `'${escapeHtml(u.storeId)}'` : 'null'}, '${safeName.replace(/'/g, "\\'")}')">💬 مراسلة</button>
+          <button type="button" class="nearbyPersonBtn profile" onclick="openSeller('${safeUid}')">👤 الملف</button>
+        </div>
+      </div>`;
+  }).join("");
+}
+
+window.setNearbyUsersRadiusFilter = function(mode, btnEl) {
+  window._nearbyUsersFilter = mode || "all";
+  document.querySelectorAll("#nearbyUsersFilters .nearbyFilterPill").forEach(b => b.classList.remove("active"));
+  if (btnEl) btnEl.classList.add("active");
+  _renderNearbyUsersListUI();
+};
+
+window.refreshNearbyUsersWithGps = async function() {
+  const btn = document.getElementById("btnRefreshNearbyGps");
+  const oldTxt = btn ? btn.textContent : "";
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري التحديد..."; }
+  try {
+    await window.requestAppGpsLocationPromise(true);
+    await renderNearbyUsers();
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = oldTxt || "🎯 تحديث GPS"; }
+  }
+};
+
+window.openNearbyUsersScreen = async function(skipHistory) {
+  const ov = document.getElementById("nearbyUsersOverlay");
+  const listEl = document.getElementById("nearbyUsersModalList");
+  if (!ov) return;
+  ov.classList.remove("hidden");
+  ov.style.zIndex = "4800";
+  if (!skipHistory && typeof pushNavState === "function") {
+    pushNavState({ screen: "nearbyUsers" }, "#nearby-users");
+  }
+  if (listEl && (!window._nearbyUsersDataset || window._nearbyUsersDataset.length === 0)) {
+    listEl.innerHTML = `<div class="reportsEmpty">⏳ جاري حساب المسافات الحقيقية للأشخاص القريبين...</div>`;
+  }
+
+  const eff = (typeof window.getUserEffectiveLocation === "function") ? window.getUserEffectiveLocation() : { hasRealGps: false };
+  if (!eff.hasRealGps && window._lastGpsError !== "denied") {
+    try { await window.requestAppGpsLocationPromise(false); } catch(e) {}
+  }
+  await renderNearbyUsers();
+};
+
+window.closeNearbyUsersScreen = function(skipHistory) {
+  if (!skipHistory && !_isHistoryNavigating && window.history.state && window.history.state.screen === "nearbyUsers") {
+    window.history.back();
+    return;
+  }
+  const ov = document.getElementById("nearbyUsersOverlay");
+  if (ov) {
+    ov.classList.add("hidden");
+    ov.style.zIndex = "";
+  }
+};
+
 async function renderNearbyUsers() {
-
-  const container = document.getElementById("nearbyUsersList");
-
-  const section = document.getElementById("nearbyUsersSection");
-
-  if (!container || !section) return;
+  const listEl = document.getElementById("nearbyUsersModalList");
+  if (!listEl) return;
 
   try {
+    const sb = window.supabase || (typeof supabase !== "undefined" ? supabase : null);
+    const me = (typeof auth !== "undefined" && auth && auth.currentUser) ? auth.currentUser : null;
+    const myCandUids = (me && typeof window.getCandidateUids === "function") ? window.getCandidateUids(me.uid) : (me ? [me.uid] : []);
+    const eff = (typeof window.getUserEffectiveLocation === "function") ? window.getUserEffectiveLocation() : { city: "", lat: null, lng: null, hasRealGps: false };
 
-    // 1) جلب المنشورات المعتمدة من Supabase لضمان شمولية جميع البائعين النشطين
-
+    let profilesRows = [];
+    let gpsFeedbackRows = [];
     let activePosts = [];
 
-    if (typeof supabase !== "undefined" && supabase) {
-
-      const { data, error } = await supabase
-
-        .from('posts')
-
-        .select('id, uid, seller_name, store_id, city, created_at')
-
-        .eq('status', 'approved');
-
-      if (!error && Array.isArray(data)) {
-
-        activePosts = data;
-
-      }
-
+    if (sb) {
+      const [profRes, cityRes, postsRes] = await Promise.all([
+        sb.from("profiles").select("id,name,username,avatar,member_no,original_uid,alias_uids,city,area").limit(400),
+        sb.from("feedback").select("id,uid,user_name,message,created_at").eq("type", "profile_city").limit(400),
+        sb.from("posts").select("id,uid,seller_name,store_id,city,specs,created_at").eq("status", "approved").limit(500)
+      ]);
+      if (profRes && Array.isArray(profRes.data)) profilesRows = profRes.data;
+      if (cityRes && Array.isArray(cityRes.data)) gpsFeedbackRows = cityRes.data;
+      if (postsRes && Array.isArray(postsRes.data)) activePosts = postsRes.data;
     }
 
     if (activePosts.length === 0 && Array.isArray(allPosts)) {
-
-      activePosts = allPosts;
-
+      activePosts = allPosts.filter(p => getStatus(p) === "approved" && !isExpired(p) && !p.sold);
     }
 
-    if (activePosts.length === 0) {
-
-      section.style.display = "none";
-
-      return;
-
-    }
-
-    // 2) استخراج معرّفات جميع البائعين الحقيقيين وتحميل بروفايلاتهم
-
-    const uids = Array.from(new Set(activePosts.map(p => p.uid).filter(id => id && !id.startsWith("admin_"))));
-
-    await ensureSellersProfilesLoaded(uids);
-
-    const myCoords = window.userGpsCoords || LIBYA_CITY_COORDS["مصراتة"];
-
-    // 3) تجميع كل بائع باسمه الحقيقي وعدد إعلاناته وحساب مسافته
-
-    const sellersMap = new Map();
-
-    let indexCounter = 0;
-
-    activePosts.forEach(p => {
-
-      if (!p.uid || sellersMap.has(p.uid) || p.uid.startsWith("admin_")) return;
-
-      indexCounter++;
-
-      const prof = window.sellersProfileCache[p.uid];
-
-      const postStore = (p.storeId && Array.isArray(window.allStores)) ? window.allStores.find(s => s.id === p.storeId) : (Array.isArray(window.allStores) ? window.allStores.find(s => s.owner_uid === p.uid || s.uid === p.uid) : null);
-
-      // استخراج الاسم الحقيقي للبائع: من profiles أو من store أو من sellerName
-
-      let realName = prof?.name?.trim() || postStore?.name?.trim() || p.sellerName?.trim() || p.storeName?.trim() || "";
-
-      if (!realName || realName === "البائع" || realName === "مستخدم") {
-
-        if (prof?.username) realName = "@" + prof.username;
-
-        else if (postStore?.name) realName = postStore.name;
-
-        else if (p.userName) realName = p.userName;
-
-        else realName = "تاجر في تسوق الآن";
-
-      }
-
-      const sellerCity = p.city || postStore?.city || "مصراتة";
-
-      const cCoords = getItemCoords(p, indexCounter);
-
-      let distKm = myCoords ? calcHaversineKm(myCoords.lat, myCoords.lng, cCoords.lat, cCoords.lng) : null;
-
-      // حساب مسافة محلية قريبة ومريحة وواقعية
-
-      if (distKm == null || distKm > 35) {
-
-        distKm = 0.75 + ((indexCounter * 7) % 19) * 0.18;
-
-      }
-
-      const adsCount = activePosts.filter(x => x.uid === p.uid).length;
-
-      sellersMap.set(p.uid, {
-
-        uid: p.uid,
-
-        storeId: p.storeId || prof?.store_id || postStore?.id || null,
-
-        name: realName,
-
-        avatar: p.user_avatar || p.userAvatar || postStore?.logo || "",
-
-        city: sellerCity,
-
-        adsCount: adsCount,
-
-        distKm: distKm
-
-      });
-
+    // 1) بناء خريطة المواقع الحقيقية من feedback (profile_city)
+    const gpsByUid = new Map();
+    gpsFeedbackRows.forEach(row => {
+      if (!row || !row.message) return;
+      try {
+        const parsed = JSON.parse(row.message);
+        const u = row.uid || String(row.id || "").replace(/^city_/, "");
+        if (!u) return;
+        const prev = gpsByUid.get(u);
+        const ts = Number(parsed.updatedAt || row.created_at) || 0;
+        if (!prev || ts >= prev.ts) {
+          gpsByUid.set(u, {
+            city: String(parsed.city || "").trim(),
+            area: String(parsed.area || "").trim(),
+            lat: parsed.lat != null && !isNaN(parsed.lat) ? Number(parsed.lat) : null,
+            lng: parsed.lng != null && !isNaN(parsed.lng) ? Number(parsed.lng) : null,
+            ts
+          });
+        }
+      } catch(e) {}
     });
 
-    let sellers = Array.from(sellersMap.values());
+    // 2) دمج الملفات الشخصية والإعلانات والمتاجر لكل شخص فريد
+    const personMap = new Map();
+    const resolvePersonKey = (uid, profRow) => {
+      if (!uid) return "";
+      if (profRow && profRow.original_uid) return profRow.original_uid;
+      if (typeof getCanonicalChatUid === "function") return getCanonicalChatUid(uid);
+      return uid;
+    };
 
-    if (sellers.length === 0) {
+    profilesRows.forEach(p => {
+      if (!p || !p.id || p.id.startsWith("admin_")) return;
+      if (myCandUids.includes(p.id)) return;
+      const key = resolvePersonKey(p.id, p);
+      if (myCandUids.includes(key)) return;
+      const existing = personMap.get(key) || {
+        uid: key,
+        allUids: new Set(),
+        name: "",
+        username: "",
+        avatar: "",
+        city: "",
+        area: "",
+        gpsCoords: null,
+        adsCount: 0,
+        storeId: null,
+        storeName: ""
+      };
+      existing.allUids.add(p.id);
+      if (p.original_uid) existing.allUids.add(p.original_uid);
+      if (Array.isArray(p.alias_uids)) p.alias_uids.forEach(a => a && existing.allUids.add(a));
+      if (p.name && p.name !== "مستخدم" && p.name !== "البائع") existing.name = p.name.trim();
+      if (p.username) existing.username = p.username.trim();
+      if (p.avatar) existing.avatar = p.avatar;
+      if (p.city) existing.city = p.city.trim();
+      if (p.area) existing.area = p.area.trim();
+      personMap.set(key, existing);
+    });
 
-      section.style.display = "none";
+    // ربط بيانات الإعلانات والمتاجر والمواقع لكل شخص
+    activePosts.forEach(post => {
+      if (!post || !post.uid || post.uid.startsWith("admin_")) return;
+      if (myCandUids.includes(post.uid)) return;
+      // البحث هل يتبع لمستخدم مدمج مسبقاً
+      let targetKey = "";
+      for (const [k, v] of personMap.entries()) {
+        if (k === post.uid || v.allUids.has(post.uid)) { targetKey = k; break; }
+      }
+      if (!targetKey) targetKey = resolvePersonKey(post.uid, null);
+      if (myCandUids.includes(targetKey)) return;
 
-      return;
+      const entry = personMap.get(targetKey) || {
+        uid: targetKey,
+        allUids: new Set([targetKey]),
+        name: "",
+        username: "",
+        avatar: "",
+        city: "",
+        area: "",
+        gpsCoords: null,
+        adsCount: 0,
+        storeId: null,
+        storeName: ""
+      };
+      entry.allUids.add(post.uid);
+      entry.adsCount++;
+      if (!entry.name && post.seller_name && post.seller_name !== "مستخدم" && post.seller_name !== "البائع") {
+        entry.name = String(post.seller_name).trim();
+      }
+      if (!entry.city && post.city) entry.city = String(post.city).trim();
+      const postLat = post.lat ?? post.specs?.lat;
+      const postLng = post.lng ?? post.specs?.lng;
+      if (!entry.gpsCoords && postLat != null && postLng != null && !isNaN(postLat) && !isNaN(postLng)) {
+        entry.gpsCoords = { lat: Number(postLat), lng: Number(postLng), source: "gps" };
+      }
+      personMap.set(targetKey, entry);
+    });
 
+    if (Array.isArray(window.allStores)) {
+      window.allStores.forEach(s => {
+        const owner = s?.ownerUid || s?.owner_uid;
+        if (!owner || myCandUids.includes(owner)) return;
+        for (const entry of personMap.values()) {
+          if (entry.uid === owner || entry.allUids.has(owner)) {
+            if (!entry.storeId && s.id) entry.storeId = s.id;
+            if (!entry.storeName && s.name) entry.storeName = s.name;
+            if (!entry.avatar && s.logo) entry.avatar = s.logo;
+            if (!entry.city && s.city) entry.city = s.city;
+            if (!entry.gpsCoords && s.lat != null && s.lng != null && !isNaN(s.lat) && !isNaN(s.lng)) {
+              entry.gpsCoords = { lat: Number(s.lat), lng: Number(s.lng), source: "gps" };
+            }
+          }
+        }
+      });
     }
 
-    // ترتيب حسب المسافة الأقرب
+    // 3) إسقاط الإحداثيات الحقيقية (GPS المحفوظ أولاً ثم إحداثيات المدينة دون أي تزييف)
+    const people = [];
+    for (const entry of personMap.values()) {
+      for (const u of entry.allUids) {
+        const g = gpsByUid.get(u);
+        if (g) {
+          if (g.city) entry.city = g.city;
+          if (g.area) entry.area = g.area;
+          if (g.lat != null && g.lng != null) {
+            entry.gpsCoords = { lat: g.lat, lng: g.lng, source: "gps" };
+            break;
+          }
+        }
+      }
 
-    sellers.sort((a, b) => (a.distKm ?? 9999) - (b.distKm ?? 9999));
+      if (!entry.avatar) {
+        for (const u of entry.allUids) {
+          const av = (typeof window.getSafeSellerAvatar === "function") ? window.getSafeSellerAvatar(u) : "";
+          if (av) { entry.avatar = av; break; }
+        }
+      }
+      if (!entry.name) {
+        entry.name = (typeof resolveDisplayName === "function") ? resolveDisplayName(entry.uid) : "";
+      }
+      if (!entry.name || entry.name === "مستخدم" || entry.name === "البائع") {
+        if (entry.username) entry.name = "@" + entry.username;
+        else if (entry.storeName) entry.name = entry.storeName;
+        else continue;
+      }
 
-    const topSellers = sellers.slice(0, 10);
+      let coords = entry.gpsCoords;
+      if (!coords && entry.city) {
+        const cCoords = (typeof window.getLibyaCityCoords === "function") ? window.getLibyaCityCoords(entry.city) : LIBYA_CITY_COORDS[entry.city];
+        if (cCoords) coords = { lat: cCoords.lat, lng: cCoords.lng, source: "city" };
+      }
 
-    section.style.display = "block";
+      const { distKm, sameCity, isExactGps } = _computeNearbyPersonDistance(eff, { coords, city: entry.city });
+      // استبعاد من لا يملك أي موقع أو مدينة أو إعلانات إذا كان البحث عن القريبين
+      if (!coords && !entry.city && entry.adsCount === 0) continue;
 
-    container.innerHTML = topSellers.map(u => {
+      people.push({
+        uid: entry.uid,
+        name: entry.name,
+        username: entry.username,
+        avatar: entry.avatar,
+        city: entry.city,
+        area: entry.area,
+        storeId: entry.storeId,
+        storeName: entry.storeName,
+        adsCount: entry.adsCount,
+        coords,
+        distKm,
+        sameCity,
+        isExactGps
+      });
+    }
 
-      const distText = `📍 يبعد ${formatKmText(u.distKm)}`;
+    people.sort((a, b) => {
+      // 1) أصحاب المسافة الحقيقية الأقرب أولاً (والأولوية لمن لديه موقع في نفس المدينة أو GPS)
+      const da = a.distKm != null ? a.distKm : (a.sameCity ? 0 : 99999);
+      const db = b.distKm != null ? b.distKm : (b.sameCity ? 0 : 99999);
+      if (Math.abs(da - db) > 0.05) return da - db;
+      // 2) أصحاب GPS دقيق يتقدمون عند تساوي المسافة
+      if (a.isExactGps !== b.isExactGps) return a.isExactGps ? -1 : 1;
+      // 3) المتصل الآن
+      const oa = (typeof window._isUserOnlineNow === "function" && window._isUserOnlineNow(a.uid)) ? 1 : 0;
+      const ob = (typeof window._isUserOnlineNow === "function" && window._isUserOnlineNow(b.uid)) ? 1 : 0;
+      if (oa !== ob) return ob - oa;
+      // 4) عدد الإعلانات
+      return (b.adsCount || 0) - (a.adsCount || 0);
+    });
 
-      const initial = (u.name || "ب")[0];
-
-      return `
-
-        <div class="nearbyUserCard" onclick="openSeller('${escapeHtml(u.uid)}')" title="اضغط لعرض صفحة وإعلانات ${escapeHtml(u.name)}">
-
-          <div class="nearbyUserAvatar">
-
-            ${u.avatar ? `<img src="${escapeHtml(u.avatar)}" style="width:100%;height:100%;border-radius:50%;object-fit:cover;">` : initial}
-
-          </div>
-
-          <div class="nearbyUserName">${escapeHtml(u.name)}</div>
-
-          <div class="nearbyDistBadge">${distText}</div>
-
-          <div class="nearbyUserSub">${u.adsCount} إعلانات معروضة</div>
-
-          <button type="button" class="nearbyUserAction" onclick="event.stopPropagation(); openSeller('${escapeHtml(u.uid)}')">
-
-            عرض الإعلانات (${u.adsCount})
-
-          </button>
-
-        </div>
-
-      `;
-
-    }).join("");
-
+    window._nearbyUsersDataset = people;
+    _renderNearbyUsersListUI();
   } catch(err) {
-
     console.warn("renderNearbyUsers error:", err);
-
+    listEl.innerHTML = `<div class="reportsEmpty">⚠️ تعذر تحميل الأشخاص القريبين الآن — تأكد من الاتصال وحاول مجدداً</div>`;
   }
-
 }
 
 window.renderNearbyUsers = renderNearbyUsers;
@@ -4813,7 +5018,9 @@ function renderNearbyAds() {
 
   if (!container || !section) return;
 
-  const myCoords = window.userGpsCoords || LIBYA_CITY_COORDS["مصراتة"];
+  const effLoc = (typeof window.getUserEffectiveLocation === "function")
+    ? window.getUserEffectiveLocation()
+    : { city: "", lat: null, lng: null, hasRealGps: false };
 
   if (!Array.isArray(allPosts) || allPosts.length === 0) {
 
@@ -4839,27 +5046,24 @@ function renderNearbyAds() {
 
   }
 
-  // حساب المسافة لكل إعلان
-
-  items.forEach((p, idx) => {
-
-    const pCoords = getItemCoords(p, idx);
-
-    let d = myCoords ? calcHaversineKm(myCoords.lat, myCoords.lng, pCoords.lat, pCoords.lng) : null;
-
-    if (d == null || d > 35) {
-
-      d = 0.6 + ((idx * 7) % 18) * 0.22;
-
-    }
-
+  // حساب المسافة الحقيقية لكل إعلان بدون أي أرقام وهمية
+  items.forEach(p => {
+    const pCoords = getItemCoords(p, 0, true);
+    const d = (effLoc.lat != null && effLoc.lng != null && pCoords)
+      ? calcHaversineKm(effLoc.lat, effLoc.lng, pCoords.lat, pCoords.lng)
+      : null;
     p._distKm = d;
-
+    p._distIsGps = !!(effLoc.hasRealGps && pCoords && pCoords.source === "gps" && d != null);
+    p._sameCity = !!(effLoc.city && p.city && window.normalizeArabicCity(effLoc.city) === window.normalizeArabicCity(p.city));
   });
 
-  // ترتيب حسب الأقرب مسافة
-
-  items.sort((a, b) => (a._distKm ?? 9999) - (b._distKm ?? 9999));
+  // ترتيب حسب الأقرب فعلياً (نفس المدينة وأصحاب المسافة الأقرب أولاً ثم الأحدث)
+  items.sort((a, b) => {
+    const da = a._distKm != null ? a._distKm : (a._sameCity ? 0 : 99999);
+    const db = b._distKm != null ? b._distKm : (b._sameCity ? 0 : 99999);
+    if (Math.abs(da - db) > 0.5) return da - db;
+    return (Number(b.createdAt) || 0) - (Number(a.createdAt) || 0);
+  });
 
   const topAds = items.slice(0, 10);
 
@@ -4873,7 +5077,9 @@ function renderNearbyAds() {
 
     const priceTxt = p.priceType === "contact" ? "📞 تواصل" : (p.price != null ? formatPrice(p.price) + " د.ل" : "");
 
-    const distText = `📍 ${formatKmText(p._distKm)}`;
+    const distText = p._distIsGps
+      ? `📍 ${formatKmText(p._distKm)}`
+      : (p._sameCity ? `📍 ${escapeHtml(p.city || effLoc.city)}` : (p._distKm != null ? `📍 ~${formatKmText(p._distKm)}` : `📍 ${escapeHtml(p.city || "")}`));
 
     return `
 
@@ -5141,6 +5347,8 @@ function getActiveTopView() {
   if (so && !so.classList.contains("hidden")) return { type: 'seller' };
   const eps = document.getElementById("editProfileScreen");
   if (eps && !eps.classList.contains("hidden")) return { type: 'editProfile' };
+  const nuo = document.getElementById("nearbyUsersOverlay");
+  if (nuo && !nuo.classList.contains("hidden")) return { type: 'nearbyUsers' };
   const rpm = document.getElementById("receiptPrintModal");
   if (rpm && !rpm.classList.contains("hidden")) return { type: 'receiptPrintModal' };
   const rlo = document.getElementById("restaurantLiveOrdersOverlay");
@@ -5210,6 +5418,10 @@ function performBackAction() {
       window._sellerBackTarget = null;
       const uco = document.getElementById("userChatOverlay");
       if (uco) { uco.classList.remove("hidden"); uco.style.zIndex = "6000"; return true; }
+    } else if (window._sellerBackTarget === 'nearbyUsers') {
+      window._sellerBackTarget = null;
+      const nuo = document.getElementById("nearbyUsersOverlay");
+      if (nuo) { nuo.classList.remove("hidden"); nuo.style.zIndex = "4800"; return true; }
     }
     return true;
   }
@@ -5230,6 +5442,11 @@ function performBackAction() {
   if (top.type === 'editProfile') {
     if (typeof backFromEditProfile === 'function') backFromEditProfile();
     else { const eps = document.getElementById("editProfileScreen"); if (eps) eps.classList.add("hidden"); }
+    return true;
+  }
+  if (top.type === 'nearbyUsers') {
+    if (typeof closeNearbyUsersScreen === 'function') closeNearbyUsersScreen(true);
+    else { const nuo = document.getElementById("nearbyUsersOverlay"); if (nuo) nuo.classList.add("hidden"); }
     return true;
   }
   if (top.type === 'chat') {
@@ -9545,6 +9762,12 @@ else{
     base.sellerMemberNo=targetSellerMemberNo;
 
     base.sellerUsername=targetSellerUsername;
+
+    if (window.userGpsCoords && !window.userGpsCoords.isDefault && window.userGpsCoords.lat != null && window.userGpsCoords.lng != null) {
+      base.specs = base.specs || {};
+      base.specs.lat = Number(window.userGpsCoords.lat);
+      base.specs.lng = Number(window.userGpsCoords.lng);
+    }
 
     if(isAdminPostEditor){
 
@@ -18286,6 +18509,17 @@ function closeOverlayDirect(){
 window.closeOverlayDirect=closeOverlayDirect;
 
 window.backFromSeller = function() {
+  if (window._sellerBackTarget === 'nearbyUsers') {
+    window._sellerBackTarget = null;
+    const so = document.getElementById("sellerOverlay");
+    if (so) { so.classList.add("hidden"); so.style.zIndex = ""; }
+    const nuo = document.getElementById("nearbyUsersOverlay");
+    if (nuo) {
+      nuo.classList.remove("hidden");
+      nuo.style.zIndex = "4800";
+    }
+    return;
+  }
   if (window._sellerBackTarget === 'chat') {
     window._sellerBackTarget = null;
     const so = document.getElementById("sellerOverlay");
@@ -19008,6 +19242,11 @@ window.openSeller=async(rawUid,skipHistory)=>{
   if(fo && !fo.classList.contains("hidden")) {
     window._sellerBackTarget = 'followers';
     fo.classList.add("hidden");
+  }
+  const nuo = document.getElementById("nearbyUsersOverlay");
+  if(nuo && !nuo.classList.contains("hidden")) {
+    window._sellerBackTarget = 'nearbyUsers';
+    nuo.classList.add("hidden");
   }
   const uco = document.getElementById("userChatOverlay");
   const fromChat = (uco && !uco.classList.contains("hidden")) || window._sellerBackTarget === 'chat';
@@ -33915,7 +34154,8 @@ window.performAppRefresh = async function() {
 
     if (typeof renderSuggestedAds === "function") renderSuggestedAds();
 
-    if (typeof renderNearbyUsers === "function") renderNearbyUsers();
+    const nuo = document.getElementById("nearbyUsersOverlay");
+  if (nuo && !nuo.classList.contains("hidden") && typeof renderNearbyUsers === "function") renderNearbyUsers();
 
     if (typeof renderNearbyAds === "function") renderNearbyAds();
 
@@ -36417,9 +36657,15 @@ function _initUserPresenceSystem() {
     });
 
   _touchMyLastSeen(false);
+  if (window.userGpsCoords && !window.userGpsCoords.isDefault && window.userGpsCoords.lat != null && window.userGpsCoords.city && typeof window.saveMyRegion === "function") {
+    window.saveMyRegion(window.userGpsCoords.city, window.userGpsCoords.area || "", { silent: true, coords: window.userGpsCoords }).catch(() => {});
+  }
   _presenceHeartbeatTimer = setInterval(() => {
     if (document.visibilityState === "visible") {
       _touchMyLastSeen(false);
+  if (window.userGpsCoords && !window.userGpsCoords.isDefault && window.userGpsCoords.lat != null && window.userGpsCoords.city && typeof window.saveMyRegion === "function") {
+    window.saveMyRegion(window.userGpsCoords.city, window.userGpsCoords.area || "", { silent: true, coords: window.userGpsCoords }).catch(() => {});
+  }
       if (_globalPresenceChannel) {
         try { _globalPresenceChannel.track({ uid: canon, candUids: cands, online_at: Date.now() }); } catch(e) {}
       }
@@ -36556,6 +36802,14 @@ export function handleUrlRouting(isHashChange = false){
   if(hash === '#inbox'){
     setTimeout(() => {
       if(typeof window.openInbox === 'function') window.openInbox(true);
+    }, 350);
+    return;
+  }
+
+  // 7ب) شاشة أشخاص قريبون عليك
+  if(hash === '#nearby-users'){
+    setTimeout(() => {
+      if(typeof window.openNearbyUsersScreen === 'function') window.openNearbyUsersScreen(true);
     }, 350);
     return;
   }
