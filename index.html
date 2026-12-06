@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=264').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=265').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -88,7 +88,7 @@ window.openInbox = window.openInbox || function() {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=240">
+<link rel="stylesheet" href="style.css?v=241">
 
 <!-- وسوم تحسين محركات البحث ومشاركة الروابط (SEO & Social Sharing) -->
 
@@ -279,32 +279,6 @@ window.openInbox = window.openInbox || function() {
 <div class="catSubtitle">اختر القسم لعرض الإعلانات</div>
 
 <div class="categoriesGrid" id="categoriesGrid"></div>
-
-
-
-<!-- 👥 قسم أشخاص وبائعون قريبون منك (GPS) -->
-
-<div class="nearbyUsersSection" id="nearbyUsersSection" style="margin-top: 18px; margin-bottom: 14px;">
-
-  <div style="display:flex;align-items:center;justify-content:space-between;margin:0 14px 8px;">
-
-    <div style="font-weight:800;font-size:13.5px;color:var(--text);display:flex;align-items:center;gap:6px;">
-
-      <span>👥 أشخاص وبائعون قريبون منك</span>
-
-    </div>
-
-    <button type="button" onclick="requestAppGpsLocation(true)" style="background:rgba(2,132,199,0.08);border:1px solid rgba(2,132,199,0.25);color:var(--primary,#0284c7);font-size:11px;font-weight:800;cursor:pointer;font-family:inherit;padding:3px 8px;border-radius:8px;">
-
-      📍 تفعيل GPS
-
-    </button>
-
-  </div>
-
-  <div id="nearbyUsersList" class="nearbyUsersScroll"></div>
-
-</div>
 
 
 
@@ -4094,7 +4068,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=289"></script>
+<script type="module" src="app.js?v=290"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
@@ -4506,6 +4480,42 @@ window.openInbox = window.openInbox || function() {
 
 
 <!-- ============================================ -->
+<!-- 👥 شاشة أشخاص قريبون عليك (GPS حقيقي بالكيلومترات) -->
+<!-- ============================================ -->
+<div id="nearbyUsersOverlay" class="overlay fullscreen hidden" style="z-index:4800">
+  <div class="sheet" style="height:100%;max-height:100%;display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:0;background:var(--bg)">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;background:var(--card);border-bottom:1.5px solid var(--border);flex:0 0 auto">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0">
+        <button type="button" onclick="closeNearbyUsersScreen()" style="background:none;border:none;font-size:24px;color:var(--text);cursor:pointer;padding:2px 6px;line-height:1" title="رجوع">➔</button>
+        <div style="min-width:0">
+          <h3 style="margin:0;font-size:16px;font-weight:900;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">👥 أشخاص قريبون عليك</h3>
+          <div style="font-size:11px;color:var(--muted);font-weight:700">حساب حقيقي للمسافة بالكيلومترات والأمتار</div>
+        </div>
+      </div>
+      <button type="button" id="btnRefreshNearbyGps" onclick="refreshNearbyUsersWithGps()" style="background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;border-radius:12px;padding:7px 12px;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;white-space:nowrap;flex-shrink:0">🎯 تحديث GPS</button>
+    </div>
+
+    <div id="nearbyUsersMyLocBanner" style="margin:12px 14px 8px;padding:10px 12px;border-radius:14px;background:var(--card);border:1.5px solid var(--border);display:flex;align-items:center;justify-content:space-between;gap:10px;flex:0 0 auto">
+      <div style="display:flex;align-items:center;gap:8px;min-width:0">
+        <span style="font-size:18px;flex-shrink:0">📍</span>
+        <div id="nearbyUsersLocText" style="font-size:12px;font-weight:800;color:var(--text);line-height:1.45">جاري تحديد موقعك الجغرافي...</div>
+      </div>
+    </div>
+
+    <div id="nearbyUsersFilters" style="display:flex;align-items:center;gap:7px;padding:2px 14px 10px;overflow-x:auto;flex:0 0 auto">
+      <button type="button" class="nearbyFilterPill active" data-radius="all" onclick="setNearbyUsersRadiusFilter('all', this)">الكل</button>
+      <button type="button" class="nearbyFilterPill" data-radius="5" onclick="setNearbyUsersRadiusFilter('5', this)">أقل من 5 كم</button>
+      <button type="button" class="nearbyFilterPill" data-radius="25" onclick="setNearbyUsersRadiusFilter('25', this)">أقل من 25 كم</button>
+      <button type="button" class="nearbyFilterPill" data-radius="city" onclick="setNearbyUsersRadiusFilter('city', this)">في مدينتي</button>
+    </div>
+
+    <div id="nearbyUsersModalList" style="flex:1;overflow-y:auto;padding:4px 14px 90px;display:flex;flex-direction:column;gap:10px">
+      <div class="reportsEmpty">⏳ جاري البحث عن الأشخاص القريبين منك...</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================================ -->
 <!-- 📱 القائمة الجانبية الفاخرة (Side Drawer Menu) -->
 <!-- ============================================ -->
 <div id="sideMenuOverlay" class="sideMenuOverlay" onclick="closeSideMenu(event)">
@@ -4535,6 +4545,19 @@ window.openInbox = window.openInbox || function() {
 
     <!-- قائمة الخيارات المطلوبة بدقة من المستخدم -->
     <div class="smdList">
+
+      <!-- 👥 أشخاص قريبون عليك (GPS حقيقي بالكيلومترات) -->
+      <div class="smdItem" onclick="closeSideMenu(); setTimeout(openNearbyUsersScreen, 150);">
+        <div class="smdIcon" style="background:#e0f2fe;color:#0284c7;font-size:19px;display:flex;align-items:center;justify-content:center;">
+          👥
+        </div>
+        <div class="smdContent">
+          <div class="smdTitle">أشخاص قريبون</div>
+          <div class="smdDesc">أشخاص وبائعون قريبون عليك بالكيلومتر (GPS)</div>
+        </div>
+        <span class="smdBadge" style="background:#dcfce7;color:#15803d">مباشر</span>
+        <span class="smdArrow">‹</span>
+      </div>
 
       <!-- 1. المفضلة -->
       <div class="smdItem" onclick="closeSideMenu(); setTimeout(showFavorites, 150);">
