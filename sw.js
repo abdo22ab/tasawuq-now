@@ -1,5 +1,5 @@
 // تسوق الآن - Service Worker للعمل أوفلاين ومتوافق مع معايير PWA
-const CACHE_NAME = 'tasawuq-cache-v145';
+const CACHE_NAME = 'tasawuq-cache-v147';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -82,30 +82,92 @@ self.addEventListener('push', function(event) {
   } catch(e) {
     payload = { title: '🔔 تسوق الآن', body: event.data.text() };
   }
-  const title = payload.title || (payload.headings && (payload.headings.ar || payload.headings.en)) || '🔔 تسوق الآن';
-  const body = payload.body || payload.alert || payload.message || (payload.contents && (payload.contents.ar || payload.contents.en)) || 'وصلتك رسالة أو تنبيه جديد في تسوق الآن';
-  const notifUrl = payload.url || (payload.data && payload.data.url) || '/';
+  const extraData = (payload && payload.data && typeof payload.data === 'object') ? payload.data : {};
+  const notifType = extraData.type || payload.type || '';
+  const callId = extraData.callId || payload.callId || '';
+
+  // إلغاء إشعار الرنين وإبلاغ التبويب المفتوح إذا أغلق المتصل الخط قبل الرد
+  if ((notifType === 'missed_call' || notifType === 'call_cancelled') && callId) {
+    const title = payload.title || (payload.headings && (payload.headings.ar || payload.headings.en)) || '📵 مكالمة فائتة';
+    const body = payload.body || payload.message || (payload.contents && (payload.contents.ar || payload.contents.en)) || 'اتصل بك ولم يتم الرد';
+    const notifUrl = payload.url || extraData.url || '/#inbox';
+    event.waitUntil(
+      Promise.all([
+        clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+          list.forEach(c => { try { c.postMessage({ type: 'CALL_CANCELLED_PUSH', callId }); } catch(e){} });
+        }),
+        self.registration.showNotification(title, {
+          body: body,
+          icon: '/icon-192.png',
+          badge: '/icon-192.png',
+          tag: 'call_' + callId,
+          renotify: false,
+          requireInteraction: false,
+          vibrate: [150, 80, 150],
+          data: { url: notifUrl, ...extraData }
+        })
+      ])
+    );
+    return;
+  }
+
+  const isCall = (notifType === 'incoming_call' || !!callId);
+  const title = payload.title || (payload.headings && (payload.headings.ar || payload.headings.en)) || (isCall ? '📞 مكالمة صوتية واردة' : '🔔 تسوق الآن');
+  const body = payload.body || payload.alert || payload.message || (payload.contents && (payload.contents.ar || payload.contents.en)) || (isCall ? 'يرن الآن — اضغط للرد على المكالمة' : 'وصلتك رسالة أو تنبيه جديد في تسوق الآن');
+  const notifUrl = isCall && callId
+    ? ('/#incoming-call-' + encodeURIComponent(callId))
+    : (payload.url || extraData.url || '/');
 
   const options = {
     body: body,
     icon: '/icon-192.png',
     badge: '/icon-192.png',
-    vibrate: [200, 100, 200],
-    tag: payload.tag || ('tasawuq_' + Date.now()),
+    vibrate: isCall ? [500, 200, 500, 200, 500, 200, 500, 200, 500] : [200, 100, 200],
+    tag: isCall && callId ? ('call_' + callId) : (payload.tag || ('tasawuq_' + Date.now())),
     renotify: true,
+    requireInteraction: isCall,
+    dir: 'rtl',
+    lang: 'ar',
     data: {
       url: notifUrl,
-      ...(payload.data || {})
+      ...extraData
     }
   };
 
-  event.waitUntil(self.registration.showNotification(title, options));
+  if (isCall && callId) {
+    options.actions = [
+      { action: 'answer_call', title: '📞 رد الآن' },
+      { action: 'decline_call', title: '❌ رفض' }
+    ];
+  }
+
+  event.waitUntil(
+    Promise.all([
+      isCall && callId
+        ? clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
+            list.forEach(c => { try { c.postMessage({ type: 'INCOMING_CALL_PUSH', callId, payload: extraData }); } catch(e){} });
+          })
+        : Promise.resolve(),
+      self.registration.showNotification(title, options)
+    ])
+  );
 });
 
-// 6. فتح التطبيق أو المحادثة المحددة عند النقر على الإشعار من شاشة القفل أو سطح المكتب
+// 6. فتح التطبيق أو الرد الفوري على المكالمة عند النقر على الإشعار من شاشة القفل أو سطح المكتب
 self.addEventListener('notificationclick', function(event) {
   event.notification.close();
-  const rawUrl = (event.notification.data && event.notification.data.url) ? event.notification.data.url : '/';
+  const data = (event.notification && event.notification.data) ? event.notification.data : {};
+  const callId = data.callId || '';
+  let rawUrl = data.url || '/';
+
+  if (callId && event.action === 'answer_call') {
+    rawUrl = '/#answer-call-' + encodeURIComponent(callId);
+  } else if (callId && event.action === 'decline_call') {
+    rawUrl = '/#reject-call-' + encodeURIComponent(callId);
+  } else if (callId && !rawUrl.includes('#')) {
+    rawUrl = '/#incoming-call-' + encodeURIComponent(callId);
+  }
+
   const targetUrl = new URL(rawUrl, self.location.origin).href;
 
   event.waitUntil(
@@ -113,8 +175,13 @@ self.addEventListener('notificationclick', function(event) {
       for (let i = 0; i < clientList.length; i++) {
         const client = clientList[i];
         if ('focus' in client) {
+          const samePage = !!(client.url && client.url.split('#')[0] === targetUrl.split('#')[0]);
+          if (samePage && targetUrl.includes('#')) {
+            try { client.postMessage({ type: 'HANDLE_CALL_HASH', url: targetUrl }); } catch(e){}
+            return client.focus();
+          }
           if (client.navigate) {
-            client.navigate(targetUrl);
+            client.navigate(targetUrl).catch(() => {});
           }
           return client.focus();
         }
