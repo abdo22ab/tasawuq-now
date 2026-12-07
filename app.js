@@ -4412,7 +4412,8 @@ export function resolveDisplayName(uid, fallbackPost = null, fallbackStore = nul
 
   // 8) إذا كان لديه رقم هاتف مسجل، نظهره بشكل أنيق بدلاً من كلمة مستخدم
   if (prof && prof.phone) {
-    return "عضو (" + (typeof formatCallPhone === 'function' ? formatCallPhone(prof.phone) : prof.phone.slice(-4)) + ")";
+    const _last4 = String(prof.phone).replace(/[^0-9]/g,"").slice(-4);
+    return "عضو (•••" + _last4 + ")";
   }
 
   // 9) رقم العضوية
@@ -19315,6 +19316,9 @@ window.openSeller=async(rawUid,skipHistory)=>{
     const resolvedSellerName = (cachedProf && cachedProf.name && cachedProf.name !== "مستخدم") || (chatTarget && chatTarget.targetName && chatTarget.targetName !== "مستخدم") || (isAbdoUid ? "Abdo Alkera" : resolveDisplayName(uid, existingPost));
     const resolvedSellerUname = (cachedProf && cachedProf.username) || (existingPost && existingPost.sellerUsername) || (isAbdoUid ? "abd" : "");
     const resolvedSellerPhone = (cachedProf && cachedProf.phone) || (chatTarget && chatTarget.targetPhone) || (existingPost && existingPost.phone) || (isAbdoUid ? "218928476784" : "");
+    const resolvedCachedHide = (cachedProf && (typeof cachedProf.hidePhone === 'boolean' || typeof cachedProf.hide_phone === 'boolean'))
+      ? Boolean(cachedProf.hidePhone ?? cachedProf.hide_phone)
+      : (_getLocalHidePhone([uid]) === true);
     let resolvedSellerAv = isAbdoUid ? ((cachedProf && cachedProf.avatar) || localAvatar || defaultAbdoAv) : (typeof window.getSafeSellerAvatar === 'function' ? window.getSafeSellerAvatar(uid, (cachedProf && cachedProf.avatar) || (chatTarget && chatTarget.targetAvatar)) : "");
     let resolvedSellerCover = isAbdoUid ? ((cachedProf && cachedProf.cover) || localCover || defaultAbdoCov) : (typeof window.getSafeSellerCover === 'function' ? window.getSafeSellerCover(uid, cachedProf && cachedProf.cover) : "");
     const resolvedSellerMember = (cachedProf && (cachedProf.member_no || cachedProf.memberNo)) || (existingPost && existingPost.memberNo) || (isAbdoUid ? 1001 : null);
@@ -19323,6 +19327,8 @@ window.openSeller=async(rawUid,skipHistory)=>{
       id: uid,
       name: resolvedSellerName,
       phone: resolvedSellerPhone,
+      hidePhone: resolvedCachedHide,
+      hide_phone: resolvedCachedHide,
       avatar: resolvedSellerAv,
       cover: resolvedSellerCover,
       username: resolvedSellerUname,
@@ -19349,6 +19355,7 @@ window.openSeller=async(rawUid,skipHistory)=>{
     const sb = window.supabase || supabase;
 
     let prof = null;
+    let phonePrivacyOverride = null;
 
     let avatarUrl = localAvatar || "";
 
@@ -19374,6 +19381,14 @@ window.openSeller=async(rawUid,skipHistory)=>{
               || res.data.find(d => d.phone && d.name && d.name !== "مستخدم")
               || res.data.find(d => d.name && d.name !== "مستخدم")
               || res.data[0];
+            if(prof){
+              for(const extra of res.data){
+                if(!prof.phone && extra.phone) prof.phone = extra.phone;
+                if(!prof.username && extra.username) prof.username = extra.username;
+                if(prof.member_no == null && extra.member_no != null) prof.member_no = extra.member_no;
+                if(typeof prof.hide_phone !== 'boolean' && typeof extra.hide_phone === 'boolean') prof.hide_phone = extra.hide_phone;
+              }
+            }
           }
         }).catch(()=>{})
       );
@@ -19392,6 +19407,17 @@ window.openSeller=async(rawUid,skipHistory)=>{
                 try { localStorage.setItem("tasawuq_cover_" + uid, item.message); } catch(e){}
               }
             });
+          }
+        }).catch(()=>{})
+      );
+
+      bgTasks.push(
+        sb.from("feedback").select("id,message,created_at").in("id", candSellerUids.flatMap(u => ["hide_phone_" + u]).concat(["hide_phone_" + uid])).then(res => {
+          if(res && res.data && res.data.length){
+            const hasHideRow = res.data.some(item => item && String(item.id || "").startsWith("hide_phone_"));
+            if(hasHideRow){
+              phonePrivacyOverride = _resolveHidePhoneState(res.data, null, candSellerUids);
+            }
           }
         }).catch(()=>{})
       );
@@ -19466,6 +19492,23 @@ window.openSeller=async(rawUid,skipHistory)=>{
     if(!prof){
       prof = isMe ? (activeProf || {}) : (initialProf || { id: uid, name: resolveDisplayName(uid, existingPost) });
     }
+    // تطبيق إعداد إظهار/إخفاء الرقم المحفوظ في جدول feedback (الأحدث هو المعتمد دائماً)
+    if(phonePrivacyOverride !== null){
+      if(prof){ prof.hidePhone = phonePrivacyOverride; prof.hide_phone = phonePrivacyOverride; }
+      if(typeof initialProf !== "undefined" && initialProf){ initialProf.hidePhone = phonePrivacyOverride; initialProf.hide_phone = phonePrivacyOverride; }
+      if(isMe){
+        if(typeof myProfile !== "undefined" && myProfile){
+          myProfile.hidePhone = phonePrivacyOverride;
+          myProfile.hide_phone = phonePrivacyOverride;
+        }
+        if(window.myProfile){
+          window.myProfile.hidePhone = phonePrivacyOverride;
+          window.myProfile.hide_phone = phonePrivacyOverride;
+        }
+        _setLocalHidePhone(candSellerUids, phonePrivacyOverride);
+      }
+    }
+
 
     const candCheck = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(uid) : [uid];
     const isAbdoCheck = isAbdoUid || candCheck.includes("zoSxkP0PGPWx37J6GMQiOjVgiMC3") || candCheck.includes("NrYY8We8VDgBiEk98bbxvkyfq2N2");
@@ -19498,6 +19541,10 @@ window.openSeller=async(rawUid,skipHistory)=>{
 
     if(!window.sellersProfileCache) window.sellersProfileCache = {};
     if(!window.sellersProfileCache[uid]) window.sellersProfileCache[uid] = { id: uid };
+    const resolvedHideForCache = _resolveHidePhoneState(null, prof, candSellerUids);
+    window.sellersProfileCache[uid].hidePhone = resolvedHideForCache;
+    window.sellersProfileCache[uid].hide_phone = resolvedHideForCache;
+    if(prof && prof.phone) window.sellersProfileCache[uid].phone = prof.phone;
     if(avatarUrl) {
       window.sellersProfileCache[uid].avatar = avatarUrl;
       try { localStorage.setItem("tasawuq_avatar_" + uid, avatarUrl); } catch(e){}
@@ -19552,9 +19599,10 @@ const memberNo=prof&&prof.memberNo;
 
 const uname=prof&&prof.username;
 
-const ph=prof&&prof.phone;
+const isPhoneHidden = _resolveHidePhoneState(null, prof, candSellerUids);
 
-const isPhoneHidden = (prof && (prof.hidePhone === true || prof.hide_phone === true)) || localStorage.getItem("tasawuq_hide_phone_" + uid) === "1";
+const waEmailPhone = (isMe && me && me.email && me.email.toLowerCase().startsWith("wa_")) ? me.email.split("@")[0].replace(/^wa_/i, "").replace(/[^0-9]/g, "") : "";
+const ph = (prof && (prof.phone || prof.local_phone || prof.localPhone)) || (isMe && me && (me.phoneNumber || waEmailPhone)) || (!isPhoneHidden ? (posts[0] && posts[0].phone) : "") || "";
 
 const isAbdoUid = (typeof isAbdoUser === 'function') ? isAbdoUser(uid) : (uid === 'zoSxkP0PGPWx37J6GMQiOjVgiMC3' || uid === 'NrYY8We8VDgBiEk98bbxvkyfq2N2');
 let avatarUrl = (typeof window.getSafeSellerAvatar === 'function') 
@@ -19707,7 +19755,7 @@ const postsGridHtml = posts.length ? `
               <button type="button" class="fbPostActBtn primary" data-post-id="${escapeHtml(p.id)}" onclick="event.stopPropagation();event.preventDefault();openPost('${escapeHtml(p.id)}')">
                 <span>👁️</span> تفاصيل الإعلان
               </button>
-              ${postPhone ? `
+              ${(postPhone && !isPhoneHidden) ? `
                 <button type="button" class="fbPostActBtn wa" onclick="event.stopPropagation();event.preventDefault();window.open('https://wa.me/${normalizePhone(postPhone)}', '_blank')">
                   <span>📱</span> واتساب
                 </button>
@@ -19823,9 +19871,9 @@ box.innerHTML = `
 
         ${memberNo ? `<span class="fbMemberTag">#${memberNo}</span>` : ''}
 
-        ${ph ? `<span class="fbPhoneVerifiedBadge" style="display:inline-flex;align-items:center;gap:4px;background:#ecfdf5;color:#047857;border:1.5px solid #a7f3d0;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:800;box-shadow:0 1px 3px rgba(16,185,129,0.1)">🛡️ موثّق بالهاتف (${escapeHtml(formatCallPhone(ph))})</span>` : ''}
+        ${ph ? `<span class="fbPhoneVerifiedBadge" style="display:inline-flex;align-items:center;gap:4px;background:#ecfdf5;color:#047857;border:1.5px solid #a7f3d0;padding:3px 10px;border-radius:20px;font-size:12px;font-weight:800;box-shadow:0 1px 3px rgba(16,185,129,0.1)">🛡️ موثّق بالهاتف</span>` : ''}
 
-        ${ph ? (isMe ? (isPhoneHidden ? `<span class="fbPhoneTag" style="background:#fef2f2;color:#dc2626;border:1px solid #fee2e2" title="رقمك مخفي عن الزوار">🔒 ${escapeHtml(normalizePhone(ph))} <small style="font-size:10px;opacity:0.85">(مخفي عن الزوار)</small></span>` : `<span class="fbPhoneTag">📱 ${escapeHtml(normalizePhone(ph))}</span>`) : (!isPhoneHidden ? `<span class="fbPhoneTag">📱 ${escapeHtml(normalizePhone(ph))}</span>` : '')) : ''}
+        ${ph ? (isPhoneHidden ? (isMe ? `<span class="fbPhoneTag" style="background:#fef2f2;color:#dc2626;border:1px solid #fee2e2" title="رقمك مخفي في الملف الشخصي">🔒 الرقم مخفي</span>` : '') : `<span class="fbPhoneTag">📱 ${escapeHtml(normalizePhone(ph))}</span>`) : ''}
 
       </div>
 
@@ -20827,18 +20875,22 @@ export async function showDeviceNotification(title, options = {}) {
       badge: options.badge || "/icon-192.png",
       vibrate: options.vibrate || [200, 100, 200],
       tag: options.tag || ("tasawuq_" + Date.now()),
-      renotify: true,
+      renotify: options.renotify !== undefined ? !!options.renotify : true,
+      requireInteraction: !!options.requireInteraction,
       dir: "rtl",
       lang: "ar",
       data: options.data || { url: window.location.origin }
     };
+    if (Array.isArray(options.actions) && options.actions.length > 0) {
+      notifOptions.actions = options.actions;
+    }
 
     let shown = false;
 
     // 1. استخدام Service Worker أولاً (إلزامي لأندرويد وشاشات القفل وتطبيقات PWA)
     if ("serviceWorker" in navigator) {
       try {
-        const reg = await navigator.serviceWorker.getRegistration();
+        const reg = (await navigator.serviceWorker.getRegistration()) || (await navigator.serviceWorker.ready.catch(() => null));
         if (reg && typeof reg.showNotification === "function") {
           await reg.showNotification(title, notifOptions);
           shown = true;
@@ -20851,12 +20903,19 @@ export async function showDeviceNotification(title, options = {}) {
     // 2. استخدام Notification المباشر كحل احتياطي لأجهزة الكمبيوتر والماك
     if (!shown) {
       try {
-        const desktopNotif = new Notification(title, notifOptions);
+        const desktopOpts = { ...notifOptions };
+        delete desktopOpts.actions;
+        delete desktopOpts.vibrate;
+        const desktopNotif = new Notification(title, desktopOpts);
         if (notifOptions.data && notifOptions.data.url) {
           desktopNotif.onclick = function() {
             try { window.focus(); } catch(e){}
             if (notifOptions.data.url) {
-              window.location.href = notifOptions.data.url;
+              if (notifOptions.data.url.includes('#')) {
+                window.location.hash = notifOptions.data.url.slice(notifOptions.data.url.indexOf('#'));
+              } else {
+                window.location.href = notifOptions.data.url;
+              }
             }
             try { desktopNotif.close(); } catch(e){}
           };
@@ -29033,9 +29092,48 @@ window.updatePhoneVisibilityUI = (isHidden) => {
 
   if(title) title.textContent = isHidden ? "رقم الهاتف مخفي في الملف الشخصي" : "ظهور رقم الهاتف في الملف الشخصي";
 
-  if(desc) desc.textContent = isHidden ? "الرقم محمي ومخفي عن الزوار" : "الرقم ظاهر للزوار تحت اسمك في بروفايلك";
+  if(desc) desc.textContent = isHidden ? "الرقم مخفي ولا يظهر في الملف الشخصي" : "الرقم ظاهر في ملفك الشخصي";
 
 };
+
+function _getLocalHidePhone(candUids){
+  try {
+    const list = Array.isArray(candUids) && candUids.length ? candUids : [];
+    for(const u of list){
+      const val = localStorage.getItem("tasawuq_hide_phone_" + u);
+      if(val === "1") return true;
+      if(val === "0") return false;
+    }
+  } catch(e){}
+  return null;
+}
+
+function _setLocalHidePhone(candUids, hidden){
+  try {
+    const list = Array.isArray(candUids) && candUids.length ? candUids : [];
+    const flag = hidden ? "1" : "0";
+    list.forEach(u => {
+      try { localStorage.setItem("tasawuq_hide_phone_" + u, flag); } catch(e){}
+    });
+  } catch(e){}
+}
+
+function _resolveHidePhoneState(feedbackRows, prof, candUids){
+  if(Array.isArray(feedbackRows)){
+    const hideRows = feedbackRows
+      .filter(item => item && String(item.id || "").startsWith("hide_phone_"))
+      .sort((a, b) => (Number(b.created_at) || 0) - (Number(a.created_at) || 0));
+    if(hideRows.length > 0){
+      return String(hideRows[0].message || "") === "1";
+    }
+  }
+  if(prof && typeof prof.hidePhone === "boolean") return prof.hidePhone;
+  if(prof && typeof prof.hide_phone === "boolean") return prof.hide_phone;
+  const localVal = _getLocalHidePhone(candUids);
+  if(localVal !== null) return localVal;
+  return false;
+}
+window._resolveHidePhoneState = _resolveHidePhoneState;
 
 window.togglePhoneVisibility = async (forcedState) => {
 
@@ -29051,9 +29149,20 @@ window.togglePhoneVisibility = async (forcedState) => {
 
   }
 
+  const candSet = new Set(
+    (typeof window.getCandidateUids === 'function' ? window.getCandidateUids(uid) : [uid]).filter(Boolean)
+  );
+  candSet.add(uid);
+  if(typeof myProfile !== 'undefined' && myProfile){
+    if(myProfile.id) candSet.add(myProfile.id);
+    if(myProfile.originalUid) candSet.add(myProfile.originalUid);
+    if(myProfile.original_uid) candSet.add(myProfile.original_uid);
+  }
+  const candUids = Array.from(candSet);
+
   const targetProf = (typeof myProfile !== 'undefined' && myProfile) ? myProfile : (window.myProfile || {});
 
-  const currentHidden = targetProf.hidePhone === true || targetProf.hide_phone === true || localStorage.getItem("tasawuq_hide_phone_" + uid) === "1";
+  const currentHidden = _resolveHidePhoneState(null, targetProf, candUids);
 
   const newHidden = (typeof forcedState === "boolean") ? forcedState : !currentHidden;
 
@@ -29069,51 +29178,57 @@ window.togglePhoneVisibility = async (forcedState) => {
 
   }
 
-  try {
+  _setLocalHidePhone(candUids, newHidden);
 
-    localStorage.setItem("tasawuq_hide_phone_" + uid, newHidden ? "1" : "0");
-
-  } catch(e){}
+  if(window.sellersProfileCache){
+    candUids.forEach(u => {
+      if(!window.sellersProfileCache[u]) window.sellersProfileCache[u] = { id: u };
+      window.sellersProfileCache[u].hidePhone = newHidden;
+      window.sellersProfileCache[u].hide_phone = newHidden;
+    });
+  }
 
   window.updatePhoneVisibilityUI(newHidden);
 
-  try {
+  const sb = window.supabase || supabase;
+  const nowTs = Date.now();
 
-    const sb = window.supabase || supabase;
-
-    if(sb){
-
-      await sb.from("profiles").upsert({ id: uid, hide_phone: newHidden }, { onConflict: "id" });
-
-      await sb.from("feedback").upsert({
-
-        id: "hide_phone_" + uid,
-
+  // 1) الحفظ المضمون في جدول feedback عبر كافة معرفات الحساب الموحدة
+  if(sb){
+    try {
+      const fbRows = candUids.map(u => ({
+        id: "hide_phone_" + u,
         type: "phone_privacy",
-
-        uid: uid,
-
+        uid: u,
         message: newHidden ? "1" : "0",
+        created_at: nowTs
+      }));
+      await sb.from("feedback").upsert(fbRows, { onConflict: "id" });
+    } catch(e){}
 
-        created_at: Date.now()
-
-      });
-
-    }
-
-  } catch(e){}
+    // 2) تحديث جدول profiles بشكل منفصل حتى لا يعطل فشل العمود بقية الحفظ
+    try {
+      await sb.from("profiles").update({ hide_phone: newHidden }).in("id", candUids);
+    } catch(e){}
+  }
 
   try {
 
     if(typeof db !== 'undefined' && db && typeof setDoc === 'function' && typeof doc === 'function'){
-
-      await setDoc(doc(db, "profiles", uid), { hidePhone: newHidden }, { merge: true });
-
+      await Promise.allSettled(candUids.map(u => setDoc(doc(db, "profiles", u), { hidePhone: newHidden }, { merge: true })));
     }
 
   } catch(e){}
 
-  showToast(newHidden ? "🔒 تم إخفاء رقم الهاتف عن الزوار في ملفك الشخصي" : "👁️ تم إظهار رقم الهاتف للزوار في ملفك الشخصي", "success", 2500);
+  // تحديث البروفايل المعروض فوراً إن كان مفتوحاً في الخلفية
+  try {
+    const so = document.getElementById("sellerOverlay");
+    if(so && !so.classList.contains("hidden") && window._currentSellerUid && candUids.includes(window._currentSellerUid) && typeof openSeller === "function"){
+      openSeller(window._currentSellerUid, true);
+    }
+  } catch(e){}
+
+  showToast(newHidden ? "🔒 تم إخفاء رقم الهاتف من ملفك الشخصي" : "👁️ تم إظهار رقم الهاتف في ملفك الشخصي", "success", 2500);
 
 };
 
@@ -29422,11 +29537,22 @@ window.openEditProfileScreen = () => {
   const profAreaEl = document.getElementById("myProfileArea");
   if(profAreaEl && savedProfileArea) profAreaEl.value = savedProfileArea;
 
+  const candUidsEdit = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+
   if(sb){
-    const candUidsCity = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
-    sb.from("feedback").select("id,message").in("id", candUidsCity.flatMap(u => ["avatar_" + u, "cover_" + u, "city_" + u])).then(res => {
+    sb.from("feedback").select("id,message,created_at").in("id", candUidsEdit.flatMap(u => ["avatar_" + u, "cover_" + u, "city_" + u, "hide_phone_" + u])).then(res => {
       if(res && res.data && res.data.length){
+        const hasHideRow = res.data.some(item => item && String(item.id || "").startsWith("hide_phone_"));
+        if(hasHideRow){
+          const resolvedHidden = _resolveHidePhoneState(res.data, myProfile, candUidsEdit);
+          if(!myProfile) myProfile = {};
+          myProfile.hidePhone = resolvedHidden;
+          myProfile.hide_phone = resolvedHidden;
+          _setLocalHidePhone(candUidsEdit, resolvedHidden);
+          if(typeof window.updatePhoneVisibilityUI === "function") window.updatePhoneVisibilityUI(resolvedHidden);
+        }
         res.data.forEach(item => {
+          if(item.id.startsWith("hide_phone_")) return;
           if(item.id.startsWith("city_") && item.message){
             try{
               const p = JSON.parse(item.message);
@@ -29463,7 +29589,7 @@ window.openEditProfileScreen = () => {
     }).catch(()=>{});
   }
 
-  const isPhoneHidden = (myProfile && (myProfile.hidePhone === true || myProfile.hide_phone === true)) || localStorage.getItem("tasawuq_hide_phone_" + me.uid) === "1";
+  const isPhoneHidden = _resolveHidePhoneState(null, myProfile, candUidsEdit);
   if(typeof window.updatePhoneVisibilityUI === "function") window.updatePhoneVisibilityUI(isPhoneHidden);
   if(typeof updateGpsUI === "function") updateGpsUI();
 
@@ -30687,6 +30813,42 @@ let _onesignalRestKey = localStorage.getItem("tasawuq_onesignal_rest_key") || DE
 
 window._onesignalRestKey = _onesignalRestKey;
 
+let _oneSignalNotifHooked = false;
+function _attachOneSignalCallHooks(OneSignal){
+  if(_oneSignalNotifHooked || !OneSignal || !OneSignal.Notifications || typeof OneSignal.Notifications.addEventListener !== 'function') return;
+  _oneSignalNotifHooked = true;
+  try {
+    OneSignal.Notifications.addEventListener('click', (event) => {
+      try {
+        const resUrl = (event && event.result && event.result.url) || (event && event.notification && event.notification.launchURL) || "";
+        const data = (event && event.notification && event.notification.additionalData) || {};
+        if(resUrl && (resUrl.includes('#incoming-call-') || resUrl.includes('#answer-call-') || resUrl.includes('#reject-call-'))){
+          const idx = resUrl.indexOf('#');
+          window.location.hash = resUrl.slice(idx);
+          if(typeof window.handleUrlRouting === 'function') window.handleUrlRouting(true);
+        } else if(data && data.callId){
+          const actionId = (event && event.result && event.result.actionId) || '';
+          const prefix = actionId === 'answer_call' ? '#answer-call-' : (actionId === 'decline_call' ? '#reject-call-' : '#incoming-call-');
+          window.location.hash = prefix + encodeURIComponent(data.callId);
+          if(typeof window.handleUrlRouting === 'function') window.handleUrlRouting(true);
+        }
+      } catch(e){}
+    });
+    OneSignal.Notifications.addEventListener('foregroundWillDisplay', (event) => {
+      try {
+        const data = (event && event.notification && event.notification.additionalData) || {};
+        if(data && data.type === 'incoming_call' && data.callId){
+          // منع تكرار إشعار النظام أثناء فتح التطبيق لأن الرنين يظهر مباشرة داخل التطبيق
+          if(event.preventDefault) event.preventDefault();
+          if(typeof window._checkPendingIncomingCallSignals === 'function'){
+            window._checkPendingIncomingCallSignals(data.callId, 'ring');
+          }
+        }
+      } catch(e){}
+    });
+  } catch(e){}
+}
+
 // ربط المستخدم بـ OneSignal لتلقي الإشعارات حتى عندما يكون الهاتف أو الشاشة مقفلة
 
 export function bindOneSignalUser(user){
@@ -30698,6 +30860,8 @@ export function bindOneSignalUser(user){
   const setupOneSignal = async (OneSignal) => {
 
     try {
+
+      _attachOneSignalCallHooks(OneSignal);
 
       if(OneSignal.login){
 
@@ -30777,6 +30941,26 @@ export function unbindOneSignalUser(){
 
 window.unbindOneSignalUser = unbindOneSignalUser;
 
+function _sendOneSignalNotification(payload, keepalive = false){
+  const restKey = window._onesignalRestKey || localStorage.getItem("tasawuq_onesignal_rest_key") || DEFAULT_ONESIGNAL_REST_KEY;
+  if(!restKey) return Promise.resolve(false);
+  return fetch("https://onesignal.com/api/v1/notifications", {
+    method: "POST",
+    keepalive: !!keepalive,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Authorization": "Basic " + restKey
+    },
+    body: JSON.stringify({
+      app_id: DEFAULT_ONESIGNAL_APP_ID,
+      ...payload
+    })
+  }).then(r => r.ok).catch(err => {
+    console.warn("OneSignal Push delivery:", err);
+    return false;
+  });
+}
+
 // إرسال Push Notification فوري للمستلم عبر OneSignal REST API لإيقاظ هاتفه حتى لو كان مقفلاً
 
 export async function dispatchChatPushNotification(receiverUid, senderName, textPreview, convId){
@@ -30788,80 +30972,110 @@ export async function dispatchChatPushNotification(receiverUid, senderName, text
   const myName = senderName || (myProfile && myProfile.name) || auth.currentUser.displayName || localStorage.getItem("tasawuq_my_name") || "عضو";
 
   try {
-
-    const restKey = window._onesignalRestKey || localStorage.getItem("tasawuq_onesignal_rest_key") || DEFAULT_ONESIGNAL_REST_KEY;
-
-    if (restKey) {
-
-      const targetUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(receiverUid) : [receiverUid];
-
-      const payload = {
-
-        app_id: DEFAULT_ONESIGNAL_APP_ID,
-
-        include_aliases: { external_id: targetUids },
-
-        include_external_user_ids: targetUids,
-
-        target_channel: "push",
-
-        headings: {
-
-          ar: `💬 رسالة من ${myName}`,
-
-          en: `💬 Message from ${myName}`
-
-        },
-
-        contents: {
-
-          ar: cleanSnippet,
-
-          en: cleanSnippet
-
-        },
-
-        url: window.location.origin + "?openChat=" + encodeURIComponent(convId),
-
-        data: {
-
-          convId: convId,
-
-          type: "chat_message",
-
-          senderUid: auth.currentUser.uid
-
-        }
-
-      };
-
-      fetch("https://onesignal.com/api/v1/notifications", {
-
-        method: "POST",
-
-        headers: {
-
-          "Content-Type": "application/json; charset=utf-8",
-
-          "Authorization": "Basic " + restKey
-
-        },
-
-        body: JSON.stringify(payload)
-
-      }).catch(err => console.warn("OneSignal Push delivery:", err));
-
-    }
-
+    const targetUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(receiverUid) : [receiverUid];
+    await _sendOneSignalNotification({
+      include_aliases: { external_id: targetUids },
+      include_external_user_ids: targetUids,
+      target_channel: "push",
+      headings: {
+        ar: `💬 رسالة من ${myName}`,
+        en: `💬 Message from ${myName}`
+      },
+      contents: {
+        ar: cleanSnippet,
+        en: cleanSnippet
+      },
+      url: window.location.origin + "?openChat=" + encodeURIComponent(convId),
+      data: {
+        convId: convId,
+        type: "chat_message",
+        senderUid: auth.currentUser.uid
+      }
+    });
   } catch(err){
-
     console.warn("dispatchChatPushNotification err:", err);
-
   }
 
 }
 
 window.dispatchChatPushNotification = dispatchChatPushNotification;
+
+// 📞 إرسال إشعار رنين عالي الأولوية للمكالمة الصوتية لإيقاظ الهاتف وهو مغلق أو التطبيق مقفل
+export async function dispatchCallPushNotification(receiverUid, senderName, callId, convId, status = 'ringing'){
+  if(!receiverUid || !callId || !auth.currentUser) return false;
+  const myName = senderName || (myProfile && myProfile.name) || auth.currentUser.displayName || localStorage.getItem("tasawuq_my_name") || "مستخدم تسوق";
+  const targetUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(receiverUid) : [receiverUid];
+  const origin = window.location.origin;
+
+  if(status === 'missed' || status === 'cancelled'){
+    const fallbackUrl = convId ? (origin + "/#chat-" + encodeURIComponent(convId)) : (origin + "/#inbox");
+    return _sendOneSignalNotification({
+      include_aliases: { external_id: targetUids },
+      include_external_user_ids: targetUids,
+      target_channel: "push",
+      priority: 5,
+      ttl: 300,
+      web_push_topic: "call_" + callId,
+      collapse_id: "call_" + callId,
+      chrome_web_icon: origin + "/icon-192.png",
+      chrome_web_badge: origin + "/icon-192.png",
+      headings: {
+        ar: `📵 مكالمة فائتة من ${myName}`,
+        en: `📵 Missed call from ${myName}`
+      },
+      contents: {
+        ar: "اتصل بك ولم يتم الرد — اضغط لفتح المحادثة",
+        en: "Called you — tap to open chat"
+      },
+      url: fallbackUrl,
+      data: {
+        type: "missed_call",
+        callId,
+        callerUid: auth.currentUser.uid,
+        callerName: myName,
+        convId: convId || "",
+        url: fallbackUrl
+      }
+    }, true);
+  }
+
+  const ringUrl = origin + "/#incoming-call-" + encodeURIComponent(callId);
+  return _sendOneSignalNotification({
+    include_aliases: { external_id: targetUids },
+    include_external_user_ids: targetUids,
+    target_channel: "push",
+    priority: 10,
+    ttl: 45,
+    web_push_topic: "call_" + callId,
+    collapse_id: "call_" + callId,
+    android_visibility: 1,
+    ios_interruption_level: "time-sensitive",
+    chrome_web_icon: origin + "/icon-192.png",
+    chrome_web_badge: origin + "/icon-192.png",
+    headings: {
+      ar: `📞 مكالمة صوتية واردة من ${myName}`,
+      en: `📞 Incoming Call from ${myName}`
+    },
+    contents: {
+      ar: "يرن الآن — اضغط للرد على المكالمة الصوتية 📞",
+      en: "Ringing now — tap to answer the voice call"
+    },
+    url: ringUrl,
+    web_buttons: [
+      { id: "answer_call", text: "📞 رد الآن", url: origin + "/#answer-call-" + encodeURIComponent(callId) },
+      { id: "decline_call", text: "❌ رفض", url: origin + "/#reject-call-" + encodeURIComponent(callId) }
+    ],
+    data: {
+      type: "incoming_call",
+      callId,
+      callerUid: auth.currentUser.uid,
+      callerName: myName,
+      convId: convId || "",
+      url: ringUrl
+    }
+  });
+}
+window.dispatchCallPushNotification = dispatchCallPushNotification;
 
 /* ========================================================
 
@@ -35439,15 +35653,17 @@ window.refreshActiveChat = refreshActiveChat;
    ========================================================================= */
 
 let _voiceAudioCtx = null;
-let _voiceAudioSourceNode = null;
 let _callAudioVisualizerTimer = null;
 let _voiceRingtoneInterval = null;
 let _currentVoiceCall = null;
 let _callDurationTimer = null;
 let _callSignalChannel = null;
-let _incomingCallSubscribed = false;
+let _incomingCallChannels = [];
+let _incomingCallInitUid = null;
+let _swCallMsgHooked = false;
+const _dismissedCallIds = new Set();
 
-// قائمة خوادم STUN الموثوقة والعالمية لربط الصوت وتخطي الراوترات وشبكات المحمول
+// قائمة خوادم STUN & TURN الموثوقة لربط الصوت وتخطي الراوترات وشبكات المحمول
 const VOICE_ICE_SERVERS = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
@@ -35455,7 +35671,14 @@ const VOICE_ICE_SERVERS = [
   { urls: 'stun:stun3.l.google.com:19302' },
   { urls: 'stun:stun4.l.google.com:19302' },
   { urls: 'stun:stun.services.mozilla.com' },
-  { urls: 'stun:global.stun.twilio.com:3478' }
+  { urls: 'stun:global.stun.twilio.com:3478' },
+  // خوادم TURN (ترحيل الوسائط) — ضرورية على شبكات المحمول (NAT متماثل)
+  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turns:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:relay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:relay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' }
 ];
 
 function _getVoiceAudioCtx(){
@@ -35502,7 +35725,7 @@ function _startIncomingRingtone(){
     _playCallTone(523.25, 0.22); // C5
     setTimeout(() => _playCallTone(659.25, 0.22), 160); // E5
     setTimeout(() => _playCallTone(783.99, 0.38), 320); // G5
-    if(navigator.vibrate) try{ navigator.vibrate([350, 150, 350, 150, 450]); }catch(e){}
+    if(navigator.vibrate) try{ navigator.vibrate([400, 150, 400, 150, 500]); }catch(e){}
   }
   chime();
   _voiceRingtoneInterval = setInterval(chime, 2400);
@@ -35513,39 +35736,69 @@ function _stopVoiceRingtone(){
     clearInterval(_voiceRingtoneInterval);
     _voiceRingtoneInterval = null;
   }
+  if(navigator.vibrate) try{ navigator.vibrate(0); }catch(e){}
 }
 
-// دالة انتظار اكتمال جمع مرشحات ICE لضمان تضمينها 100% داخل الـ SDP
-function _waitForIceGathering(pc, maxWaitMs = 900){
+function _closeCallDeviceNotifications(callId){
+  try {
+    if(!callId || !('serviceWorker' in navigator)) return;
+    navigator.serviceWorker.getRegistration().then(reg => {
+      if(!reg || typeof reg.getNotifications !== 'function') return;
+      reg.getNotifications({ tag: 'call_' + callId }).then(list => {
+        (list || []).forEach(n => { try{ n.close(); }catch(e){} });
+      }).catch(()=>{});
+    }).catch(()=>{});
+  } catch(e){}
+}
+
+// دالة انتظار جمع مرشحات ICE (حتى 1800ms أو الخروج مبكراً بمجرد جاهزية الشبكة)
+function _waitForIceGathering(pc, maxWaitMs = 1800){
   if(pc.iceGatheringState === 'complete') return Promise.resolve();
   return new Promise(resolve => {
     let timer = null;
+    const minWaitDoneAt = Date.now() + 700;
     const done = () => {
       if(timer) clearTimeout(timer);
       pc.removeEventListener('icegatheringstatechange', check);
+      pc.removeEventListener('icecandidate', onCand);
       resolve();
     };
     const check = () => {
       if(pc.iceGatheringState === 'complete') done();
     };
+    const onCand = (e) => {
+      if(!e.candidate){
+        done();
+      } else if(e.candidate.type === 'relay' && Date.now() >= minWaitDoneAt){
+        done();
+      }
+    };
     pc.addEventListener('icegatheringstatechange', check);
+    pc.addEventListener('icecandidate', onCand);
     timer = setTimeout(done, maxWaitMs);
   });
 }
 
-// دالة تشغيل الصوت القادم من الطرف الآخر عبر مسارين متوازيين لضمان سماع الصوت 100%
-function _setupRemoteAudioPlayback(streamOrEvent){
+function _ensureRemoteAudioElement(){
   let remoteAudio = document.getElementById("activeCallRemoteAudio");
   if(!remoteAudio){
     remoteAudio = document.createElement("audio");
     remoteAudio.id = "activeCallRemoteAudio";
     remoteAudio.autoplay = true;
     remoteAudio.playsInline = true;
-    remoteAudio.style.cssText = "position:fixed;top:-9999px;left:-9999px;width:100px;height:40px;opacity:1;pointer-events:none;";
+    remoteAudio.setAttribute("playsinline", "");
+    remoteAudio.setAttribute("webkit-playsinline", "");
+    remoteAudio.style.cssText = "position:fixed;top:-9999px;left:-9999px;width:2px;height:2px;opacity:0.01;pointer-events:none;";
     document.body.appendChild(remoteAudio);
   }
   remoteAudio.muted = false;
-  remoteAudio.volume = 1.0;
+  remoteAudio.volume = _isSpeakerOn ? 1.0 : 0.85;
+  return remoteAudio;
+}
+
+// تشغيل الصوت القادم من الطرف الآخر مباشرة عبر HTML5 Audio لتفادي تعليق WebAudio في كروميوم وأندرويد
+function _setupRemoteAudioPlayback(streamOrEvent){
+  const remoteAudio = _ensureRemoteAudioElement();
 
   let targetStream = null;
   if(streamOrEvent instanceof MediaStream){
@@ -35556,104 +35809,95 @@ function _setupRemoteAudioPlayback(streamOrEvent){
     targetStream = new MediaStream([streamOrEvent.track]);
   }
 
-  if(targetStream){
-    remoteAudio.srcObject = targetStream;
-    targetStream.getAudioTracks().forEach(t => { t.enabled = true; });
-
-        // Web Audio API فقط لمحلل الذبذبات البصري (Visual Speaking Indicator)
-    // منعاً لصدى الصوت (Echo Cancellation): لا نقوم بربط الصوت بمخرج السماعات actx.destination
-    // لأن عنصر HTML5 <audio> يتولى إخراج الصوت عبر محرك WebRTC المباشر مع ميزة منع الصدى الهاردويرية
-    try {
-      const actx = _getVoiceAudioCtx();
-      if(actx){
-        if(actx.state === 'suspended') actx.resume().catch(()=>{});
-        if(_voiceAudioSourceNode){
-          try{ _voiceAudioSourceNode.disconnect(); }catch(e){}
-        }
-        const source = actx.createMediaStreamSource(targetStream);
-        _voiceAudioSourceNode = source;
-
-        // مؤشر نبض الصوت الحي (Visual Speaking Indicator)
-        const analyser = actx.createAnalyser();
-        analyser.fftSize = 64;
-        source.connect(analyser);
-        const dataArr = new Uint8Array(analyser.frequencyBinCount);
-        const pulseRing = document.getElementById("callAvatarPulseRing");
-        if(_callAudioVisualizerTimer) clearInterval(_callAudioVisualizerTimer);
-        _callAudioVisualizerTimer = setInterval(() => {
-          if(!_currentVoiceCall || _currentVoiceCall.state !== 'connected'){
-            clearInterval(_callAudioVisualizerTimer);
-            return;
-          }
-          analyser.getByteFrequencyData(dataArr);
-          let sum = 0;
-          for(let i=0; i<dataArr.length; i++) sum += dataArr[i];
-          const avg = sum / dataArr.length;
-          if(pulseRing){
-            if(avg > 15){
-              const scale = 1 + Math.min(avg / 100, 0.45);
-              pulseRing.style.transform = `scale(${scale})`;
-              pulseRing.style.borderColor = '#22c55e';
-              pulseRing.style.opacity = '1';
-            } else {
-              pulseRing.style.transform = 'scale(1)';
-              pulseRing.style.opacity = '0.4';
-            }
-          }
-        }, 100);
-      }
-    } catch(err){
-      console.warn("WebAudio direct connection notice:", err);
+  const playRemoteSafely = () => {
+    remoteAudio.muted = false;
+    const p = remoteAudio.play();
+    if(p !== undefined){
+      p.catch(() => {
+        const unlock = () => {
+          remoteAudio.muted = false;
+          remoteAudio.play().catch(()=>{});
+          window.removeEventListener('click', unlock);
+          window.removeEventListener('touchstart', unlock);
+        };
+        window.addEventListener('click', unlock, { once: true });
+        window.addEventListener('touchstart', unlock, { once: true });
+      });
     }
+  };
+
+  if(targetStream){
+    const newTrackIds = targetStream.getAudioTracks().map(t => t.id).join(',');
+    const curTrackIds = (remoteAudio.srcObject && typeof remoteAudio.srcObject.getAudioTracks === 'function')
+      ? remoteAudio.srcObject.getAudioTracks().map(t => t.id).join(',')
+      : '';
+    if(newTrackIds && newTrackIds !== curTrackIds){
+      remoteAudio.srcObject = targetStream;
+    } else if(!remoteAudio.srcObject){
+      remoteAudio.srcObject = targetStream;
+    }
+
+    targetStream.getAudioTracks().forEach(t => {
+      t.enabled = true;
+      t.onunmute = () => { playRemoteSafely(); };
+    });
+
+    // تحريك حلقة الصوت البصرية عبر إحصائيات WebRTC دون أي تدخل في مسار الصوت
+    if(_callAudioVisualizerTimer) clearInterval(_callAudioVisualizerTimer);
+    let lastBytesRecv = 0;
+    _callAudioVisualizerTimer = setInterval(() => {
+      const pc = _currentVoiceCall && _currentVoiceCall.pc;
+      if(!_currentVoiceCall || _currentVoiceCall.state !== 'connected' || !pc || typeof pc.getStats !== 'function'){
+        clearInterval(_callAudioVisualizerTimer);
+        _callAudioVisualizerTimer = null;
+        return;
+      }
+      pc.getStats().then(stats => {
+        let level = 0;
+        let bytesDelta = 0;
+        stats.forEach(r => {
+          if(r && r.type === 'inbound-rtp' && r.kind === 'audio'){
+            if(typeof r.audioLevel === 'number') level = Math.max(level, r.audioLevel);
+            const curB = Number(r.bytesReceived || 0);
+            if(lastBytesRecv > 0 && curB > lastBytesRecv) bytesDelta = curB - lastBytesRecv;
+            lastBytesRecv = curB;
+          } else if(r && (r.type === 'track' || r.type === 'media-source') && typeof r.audioLevel === 'number'){
+            level = Math.max(level, r.audioLevel);
+          }
+        });
+        const pulseRing = document.getElementById("callAvatarPulseRing");
+        if(pulseRing){
+          const energy = level > 0 ? Math.min(level * 2.5, 0.45) : (bytesDelta > 150 ? 0.14 : 0);
+          if(energy > 0.03){
+            pulseRing.style.transform = `scale(${(1 + energy).toFixed(2)})`;
+            pulseRing.style.borderColor = '#22c55e';
+            pulseRing.style.opacity = '1';
+          } else {
+            pulseRing.style.transform = 'scale(1)';
+            pulseRing.style.opacity = '0.4';
+          }
+        }
+      }).catch(()=>{});
+    }, 180);
   }
 
-  // المسار الموازي الثاني: مشغل عنصر HTML5 Audio
-  const p = remoteAudio.play();
-  if(p !== undefined){
-    p.catch(err => {
-      console.warn("Audio autoplay blocked by browser policy, unlocking on user gesture:", err);
-      const unlock = () => {
-        remoteAudio.play().catch(()=>{});
-        window.removeEventListener('click', unlock);
-        window.removeEventListener('touchstart', unlock);
-      };
-      window.addEventListener('click', unlock, { once: true });
-      window.addEventListener('touchstart', unlock, { once: true });
-    });
-  }
+  playRemoteSafely();
 }
 
-// جلب تيار الميكروفون بخصائص نقاوة الصوت ومنع الصدى والضوضاء
+// جلب تيار الميكروفون القياسي بخصائص منع الصدى والضوضاء والتوافق التام مع سماعات الهاتف والبلوتوث
 async function _getCleanLocalAudioStream(){
   const constraints = {
     audio: {
-      echoCancellation: { ideal: true },
-      noiseSuppression: { ideal: true },
-      autoGainControl: { ideal: true },
-      googEchoCancellation: { ideal: true },
-      googAutoGainControl: { ideal: true },
-      googNoiseSuppression: { ideal: true },
-      googHighpassFilter: { ideal: true },
-      googAudioMirroring: { ideal: false },
-      channelCount: 1,
-      sampleRate: 48000
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      channelCount: { ideal: 1 }
     },
     video: false
   };
   try {
     const stream = await navigator.mediaDevices.getUserMedia(constraints);
-    stream.getAudioTracks().forEach(t => {
-      t.enabled = true;
-      try {
-        if(typeof t.applyConstraints === 'function'){
-          t.applyConstraints({
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true
-          }).catch(()=>{});
-        }
-      } catch(e){}
-    });
+    stream.getAudioTracks().forEach(t => { t.enabled = true; });
     return stream;
   } catch(e){
     const basicStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
@@ -35661,6 +35905,120 @@ async function _getCleanLocalAudioStream(){
     return basicStream;
   }
 }
+
+function _tuneVoiceAudioSender(pc){
+  try {
+    if(!pc || typeof pc.getSenders !== 'function') return;
+    pc.getSenders().forEach(sender => {
+      if(!sender || !sender.track || sender.track.kind !== 'audio') return;
+      if(typeof sender.getParameters !== 'function' || typeof sender.setParameters !== 'function') return;
+      try {
+        const params = sender.getParameters();
+        if(!params.encodings || !params.encodings.length) params.encodings = [{}];
+        params.encodings[0].maxBitrate = 32000;
+        params.encodings[0].priority = 'high';
+        params.encodings[0].networkPriority = 'high';
+        sender.setParameters(params).catch(()=>{});
+      } catch(e){}
+    });
+  } catch(e){}
+}
+
+async function _drainIceCandidates(pc, list){
+  if(!pc || !pc.remoteDescription || !Array.isArray(list) || list.length === 0) return;
+  for(const c of list){
+    if(!c) continue;
+    try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
+  }
+}
+
+function _createVoicePeerConnection({ callId, localStream, onIceCandidate, onConnected, onFailed }){
+  const pc = new RTCPeerConnection({
+    iceServers: VOICE_ICE_SERVERS,
+    iceCandidatePoolSize: 4
+  });
+
+  if(localStream){
+    localStream.getTracks().forEach(track => {
+      track.enabled = true;
+      pc.addTrack(track, localStream);
+    });
+    _tuneVoiceAudioSender(pc);
+  }
+
+  pc.ontrack = (event) => {
+    _setupRemoteAudioPlayback(event);
+  };
+
+  let disconnectTimer = null;
+  let failedOnce = false;
+
+  const checkState = () => {
+    const cs = pc.connectionState;
+    const isConnected = cs === 'connected' || pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed';
+    if(isConnected){
+      if(disconnectTimer){ clearTimeout(disconnectTimer); disconnectTimer = null; }
+      if(onConnected) onConnected();
+      return;
+    }
+    if(cs === 'disconnected' || pc.iceConnectionState === 'disconnected'){
+      if(!disconnectTimer){
+        disconnectTimer = setTimeout(() => {
+          disconnectTimer = null;
+          if(!_currentVoiceCall || _currentVoiceCall.callId !== callId || _currentVoiceCall.pc !== pc) return;
+          if(pc.iceConnectionState === 'disconnected' || pc.connectionState === 'disconnected'){
+            try{ if(typeof pc.restartIce === 'function') pc.restartIce(); }catch(e){}
+          }
+        }, 2500);
+      }
+      return;
+    }
+    if(cs === 'failed' || pc.iceConnectionState === 'failed'){
+      if(!failedOnce){
+        failedOnce = true;
+        try{ if(typeof pc.restartIce === 'function') pc.restartIce(); }catch(e){}
+      } else if(onFailed){
+        onFailed();
+      }
+    }
+  };
+
+  pc.onconnectionstatechange = checkState;
+  pc.oniceconnectionstatechange = checkState;
+
+  pc.onicecandidate = (e) => {
+    if(e.candidate && onIceCandidate) onIceCandidate(e.candidate);
+  };
+
+  return pc;
+}
+
+// 📞 إشعار الرنين خارج الموقع: إرسال رسالة واتساب للطرف الآخر عبر بوت تسوق الآن
+// حتى يرن هاتفه حتى لو كان التطبيق مغلقاً أو لم يفتح التطبيق
+async function _sendCallRingToPhone(phone, callerName){
+  try{
+    if(!phone) return { ok:false, msg:'no phone' };
+    const clean = String(phone).replace(/[^0-9]/g, '');
+    if(clean.length < 8) return { ok:false, msg:'bad phone' };
+    const base = String(window.WHATSAPP_BOT_API_URL || 'https://tasawuq-now-2.onrender.com/send-otp').replace(/\/send-otp\/?$/i, '');
+    const safeName = String(callerName || 'مستخدم تسوق الآن').slice(0, 60);
+    const ringText = '📞 مكالمة صوتية واردة من ' + safeName + ' - افتح تطبيق تسوق الآن والرد على المكالمة الآن.';
+    const headers = { 'Content-Type': 'application/json', 'x-bot-secret': 'Tasawuq#Bot2026_SecLock' };
+    const post = async (url, body) => {
+      const r = await fetch(url, { method:'POST', headers:headers, body: JSON.stringify(body), signal: AbortSignal.timeout(20000) });
+      const d = await r.json().catch(() => ({}));
+      return { ok: !!(r.ok && d && d.ok), msg: (d && (d.msg || d.error)) || ('HTTP ' + r.status) };
+    };
+    let res = await post(base + '/send-call-ring', { phone: clean, name: safeName });
+    if(!res.ok){
+      const code = String(Math.floor(1000 + Math.random() * 9000));
+      res = await post(base + '/send-otp', { phone: clean, code: code, message: ringText });
+    }
+    if(!res.ok) console.warn('Call ring via WhatsApp failed:', res.msg);
+    return res;
+  }catch(e){ console.warn('Call ring error:', e); return { ok:false, msg:String(e.message||e) }; }
+}
+window._sendCallRingToPhone = _sendCallRingToPhone;
 
 export async function startVoiceCall(options = {}){
   if(!auth.currentUser){
@@ -35700,41 +36058,12 @@ export async function startVoiceCall(options = {}){
   }
 
   const callId = "call_" + Date.now() + "_" + Math.random().toString(36).substr(2, 6);
+  const callerName = (auth.currentUser.displayName || (myProfile && myProfile.name) || "مستخدم تسوق");
+  const convId = (window._activeChat && window._activeChat.convId) || ('call_sig_' + [myUid, targetUid].sort().join('_'));
 
-  // 2. إعداد RTCPeerConnection مع قائمة خوادم STUN الموثوقة
-  const pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
-  localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
-
-  pc.ontrack = (event) => {
-    _setupRemoteAudioPlayback(event);
-  };
-
-  pc.onconnectionstatechange = () => {
-    if(pc.connectionState === 'connected') _onCallConnected();
-    else if(pc.connectionState === 'failed'){
-      try{ pc.restartIce(); }catch(e){}
-    }
-  };
-
-  pc.oniceconnectionstatechange = () => {
-    if(pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed'){
-      _onCallConnected();
-    }
-  };
-
+  // 2. إعداد RTCPeerConnection عبر المصنع الموحد مع Trickle ICE فوري
   const localIceCandidates = [];
-  pc.onicecandidate = (e) => {
-    if(e.candidate){
-      localIceCandidates.push(e.candidate);
-      if(_callSignalChannel && _currentVoiceCall && _currentVoiceCall.state === 'connected'){
-        _callSignalChannel.send({
-          type: 'broadcast',
-          event: 'call_signal',
-          payload: { callId, type: 'ice-candidate', candidate: e.candidate }
-        });
-      }
-    }
-  };
+  const pendingOutgoingCandidates = [];
 
   _currentVoiceCall = {
     callId,
@@ -35744,16 +36073,55 @@ export async function startVoiceCall(options = {}){
     targetName,
     targetPhone,
     targetAvatar,
-    pc,
+    callerName,
+    convId,
+    pc: null,
     localStream,
     localIceCandidates,
     pendingCandidates: [],
+    pendingOutgoingCandidates,
+    outgoingPulseChannels: {},
+    signalSubscribed: false,
     isMuted: false,
     durationSeconds: 0
   };
 
+  const pc = _createVoicePeerConnection({
+    callId,
+    localStream,
+    onIceCandidate: (candidate) => {
+      localIceCandidates.push(candidate);
+      if(_currentVoiceCall && _currentVoiceCall.callId === callId){
+        if(_callSignalChannel && _currentVoiceCall.signalSubscribed){
+          _callSignalChannel.send({
+            type: 'broadcast',
+            event: 'call_signal',
+            payload: { callId, type: 'ice-candidate', candidate }
+          });
+        } else {
+          pendingOutgoingCandidates.push(candidate);
+        }
+      }
+    },
+    onConnected: () => _onCallConnected(),
+    onFailed: () => _onCallConnectionFailed()
+  });
+
+  if(_currentVoiceCall) _currentVoiceCall.pc = pc;
+
   _renderCallModalUI('outgoing');
   _startOutgoingRingtone();
+  // إشعار الرنين الفوري بالـ Web Push (يوقظ الهاتف المغلق أو التطبيق المقفل فوراً)
+  if(typeof window.dispatchCallPushNotification === 'function'){
+    window.dispatchCallPushNotification(targetUid, callerName, callId, convId, 'ringing').catch(()=>{});
+    _currentVoiceCall.pushReRingTimer = setTimeout(() => {
+      if(_currentVoiceCall && _currentVoiceCall.callId === callId && _currentVoiceCall.state !== 'connected'){
+        window.dispatchCallPushNotification(targetUid, callerName, callId, convId, 'ringing').catch(()=>{});
+      }
+    }, 12000);
+  }
+  // إشعار الرنين الاحتياطي عبر واتساب
+  if(targetPhone){ _sendCallRingToPhone(targetPhone, callerName); }
 
   const sb = window.supabase || supabase;
 
@@ -35767,19 +36135,10 @@ export async function startVoiceCall(options = {}){
 
         if(data.type === 'answer' && pc.signalingState !== 'stable'){
           await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          await _drainIceCandidates(pc, data.candidates);
 
-          // تطبيق مرشحات الطرف الآخر المجمعة
-          if(Array.isArray(data.candidates)){
-            for(const c of data.candidates){
-              try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
-            }
-          }
-
-          // تطبيق أي مرشحات وصلت مبكراً
           if(_currentVoiceCall && Array.isArray(_currentVoiceCall.pendingCandidates)){
-            for(const pcand of _currentVoiceCall.pendingCandidates){
-              try{ await pc.addIceCandidate(new RTCIceCandidate(pcand)); }catch(e){}
-            }
+            await _drainIceCandidates(pc, _currentVoiceCall.pendingCandidates);
             _currentVoiceCall.pendingCandidates = [];
           }
 
@@ -35800,13 +36159,15 @@ export async function startVoiceCall(options = {}){
 
         } else if(data.type === 'ice-candidate' && data.candidate){
           if(pc.remoteDescription){
-            try{ await pc.addIceCandidate(new RTCIceCandidate(data.candidate)); }catch(e){}
+            await _drainIceCandidates(pc, [data.candidate]);
           } else if(_currentVoiceCall){
             _currentVoiceCall.pendingCandidates.push(data.candidate);
           }
         } else if(data.type === 'ice_bundle' && Array.isArray(data.candidates)){
-          for(const c of data.candidates){
-            try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
+          if(pc.remoteDescription){
+            await _drainIceCandidates(pc, data.candidates);
+          } else if(_currentVoiceCall){
+            _currentVoiceCall.pendingCandidates.push(...data.candidates);
           }
         } else if(data.type === 'rejected'){
           _onCallRejected("تم رفض المكالمة من قبل الطرف الآخر");
@@ -35817,66 +36178,87 @@ export async function startVoiceCall(options = {}){
         }
       });
 
-      _callSignalChannel.subscribe();
+      _callSignalChannel.subscribe((status) => {
+        if(status === 'SUBSCRIBED' && _currentVoiceCall && _currentVoiceCall.callId === callId){
+          _currentVoiceCall.signalSubscribed = true;
+          if(pendingOutgoingCandidates.length > 0){
+            const batch = pendingOutgoingCandidates.splice(0, pendingOutgoingCandidates.length);
+            _callSignalChannel.send({
+              type: 'broadcast',
+              event: 'call_signal',
+              payload: { callId, type: 'ice_bundle', candidates: batch }
+            });
+          }
+        }
+      });
 
-      // 3. إنشاء العرض وانتظار جمع المرشحات لتكون مضمنة 100% داخل الـ SDP
+      // 3. إنشاء العرض وانتظار جمع مرشحات STUN/TURN لتكون مضمنة داخل الـ SDP
       const offer = await pc.createOffer({ offerToReceiveAudio: true });
       await pc.setLocalDescription(offer);
-      await _waitForIceGathering(pc, 900);
+      await _waitForIceGathering(pc, 1800);
 
       const completeOffer = pc.localDescription;
 
       const callSignalPayload = {
         callId,
         callerUid: myUid,
-        callerName: (auth.currentUser.displayName || (myProfile && myProfile.name) || "مستخدم تسوق"),
+        callerName,
         callerAvatar: (localStorage.getItem("tasawuq_avatar_" + myUid) || (myProfile && myProfile.avatar) || ""),
         callerPhone: (auth.currentUser.phoneNumber || (myProfile && myProfile.phone) || ""),
         sdp: completeOffer,
         candidates: localIceCandidates,
         timestamp: Date.now()
       };
+      if(_currentVoiceCall) _currentVoiceCall.signalPayload = callSignalPayload;
 
-      // 4. إرسال الرنين للطرف الآخر عبر كافة حساباته الموحدة (Candidate UIDs) بنظام النبضات المتكررة (Ringing Heartbeat)
+      // 4. إرسال الرنين للطرف الآخر عبر قناة واحدة محفوظة لكل معرف (بدون تكرار فتح قنوات كل نبضة)
       const candTargetUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(targetUid) : [targetUid];
 
       const sendPulse = () => {
+        if(!_currentVoiceCall || _currentVoiceCall.callId !== callId) return;
+        const latestPayload = { ...callSignalPayload, candidates: localIceCandidates };
         candTargetUids.forEach(uid => {
-          const userChannel = sb.channel('user_call_channel_' + uid);
-          userChannel.subscribe((status) => {
-            if(status === 'SUBSCRIBED'){
-              userChannel.send({
-                type: 'broadcast',
-                event: 'incoming_call',
-                payload: callSignalPayload
-              });
-            }
-          });
+          let chEntry = _currentVoiceCall.outgoingPulseChannels[uid];
+          if(!chEntry){
+            const ch = sb.channel('user_call_channel_' + uid);
+            chEntry = { channel: ch, ready: false };
+            _currentVoiceCall.outgoingPulseChannels[uid] = chEntry;
+            ch.subscribe((status) => {
+              if(status === 'SUBSCRIBED'){
+                chEntry.ready = true;
+                ch.send({ type: 'broadcast', event: 'incoming_call', payload: latestPayload });
+              }
+            });
+          } else if(chEntry.ready){
+            chEntry.channel.send({ type: 'broadcast', event: 'incoming_call', payload: latestPayload });
+          }
         });
       };
 
       sendPulse();
-      // تكرار نبضة الرنين كل 1.6 ثانية لضمان استيقاظ هاتف الطرف الآخر ووصول الرنين فوراً
       const pulseInterval = setInterval(() => {
         if(!_currentVoiceCall || _currentVoiceCall.callId !== callId || _currentVoiceCall.state === 'connected'){
           clearInterval(pulseInterval);
           return;
         }
         sendPulse();
-      }, 1600);
-      _currentVoiceCall.pulseInterval = pulseInterval;
+      }, 1800);
+      if(_currentVoiceCall) _currentVoiceCall.pulseInterval = pulseInterval;
 
-      // 5. حفظ إشارة الاتصال في جدول chat_messages كمسار موثوق 100% يوقظ تطبيق الطرف الآخر فوراً
+      // 5. حفظ إشارة الاتصال في جدول chat_messages كمسار موثوق يوقظ الطرف الآخر حتى بعد فتح التطبيق متأخراً
       try {
-        const convId = (window._activeChat && window._activeChat.convId) || ('call_sig_' + [myUid, targetUid].sort().join('_'));
         sb.from("chat_messages").insert([{
           conv_id: convId,
           sender_uid: myUid,
           sender_name: callSignalPayload.callerName,
           receiver_uid: targetUid,
           text: `[CALL_SIGNAL:${callId}:${encodeURIComponent(JSON.stringify(callSignalPayload))}]`,
-          created_at: Date.now()
-        }]).then(()=>{});
+          created_at: callSignalPayload.timestamp
+        }]).select("id").then(res => {
+          if(_currentVoiceCall && _currentVoiceCall.callId === callId && res && res.data && res.data[0]){
+            _currentVoiceCall.signalRowId = res.data[0].id;
+          }
+        }).catch(()=>{});
       } catch(e){}
 
     } catch(err){
@@ -35884,12 +36266,14 @@ export async function startVoiceCall(options = {}){
     }
   }
 
-  // مهلة عدم الرد (35 ثانية)
-  _currentVoiceCall.timeout = setTimeout(() => {
-    if(_currentVoiceCall && _currentVoiceCall.state !== 'connected'){
-      _onCallRejected("لا يوجد رد من الطرف الآخر حالياً");
-    }
-  }, 35000);
+  // مهلة عدم الرد (60 ثانية)
+  if(_currentVoiceCall){
+    _currentVoiceCall.timeout = setTimeout(() => {
+      if(_currentVoiceCall && _currentVoiceCall.state !== 'connected'){
+        _onCallRejected("لا يوجد رد من الطرف الآخر حالياً");
+      }
+    }, 60000);
+  }
 }
 window.startVoiceCall = startVoiceCall;
 
@@ -35985,7 +36369,7 @@ function _renderCallModalUI(mode){
   if(controlsActive) controlsActive.style.display = isActive ? 'flex' : 'none';
 
   if(btnCellular){
-    btnCellular.style.display = (mode === 'outgoing' && call.targetPhone) ? 'block' : 'none';
+    btnCellular.style.display = call.targetPhone ? 'block' : 'none';
   }
 
   if(window._isCallMinimized && !isIncoming){
@@ -35999,17 +36383,43 @@ function _renderCallModalUI(mode){
 }
 
 function _onCallConnected(){
+  const callObj = _currentVoiceCall;
+  if(!callObj) return;
+  const _pcConn = callObj.pc;
+  const isActuallyConnected = !_pcConn || _pcConn.connectionState === 'connected' || _pcConn.iceConnectionState === 'connected' || _pcConn.iceConnectionState === 'completed';
+  if(!isActuallyConnected) return;
+  if(callObj.state === 'connected') return;
+
+  callObj.state = 'connected';
+  if(callObj.timeout) clearTimeout(callObj.timeout);
+  if(callObj.pulseInterval) clearInterval(callObj.pulseInterval);
+  if(callObj.pushReRingTimer) clearTimeout(callObj.pushReRingTimer);
+  _closeCallDeviceNotifications(callObj.callId);
+
   _stopVoiceRingtone();
   _playCallTone(600, 0.15);
   setTimeout(() => _playCallTone(900, 0.28), 150);
 
-  if(_currentVoiceCall){
-    _currentVoiceCall.state = 'connected';
-    if(_currentVoiceCall.timeout) clearTimeout(_currentVoiceCall.timeout);
-    if(_currentVoiceCall.pulseInterval) clearInterval(_currentVoiceCall.pulseInterval);
+  _renderCallModalUI('active');
+
+  const remoteAudio = document.getElementById("activeCallRemoteAudio");
+  if(remoteAudio && remoteAudio.srcObject){
+    remoteAudio.muted = false;
+    remoteAudio.play().catch(()=>{});
   }
 
-  _renderCallModalUI('active');
+  // فحص تدفق الصوت الفعلي بعد اتصال الشبكة وإعادة التوجيه تلقائياً عند التقطع أو الصمت
+  const connectedCallId = callObj.callId;
+  callObj.mediaCheckTimer = setTimeout(() => {
+    if(_currentVoiceCall && _currentVoiceCall.callId === connectedCallId && _currentVoiceCall.state === 'connected'){
+      _checkVoiceMediaFlow(false);
+    }
+  }, 4500);
+  callObj.mediaFinalCheckTimer = setTimeout(() => {
+    if(_currentVoiceCall && _currentVoiceCall.callId === connectedCallId && _currentVoiceCall.state === 'connected'){
+      _checkVoiceMediaFlow(true);
+    }
+  }, 9500);
 
   const durEl = document.getElementById("callDurationTime") || document.getElementById("callDurationDisplay");
   const floatTimerEl = document.getElementById("floatingCallTimer");
@@ -36025,6 +36435,39 @@ function _onCallConnected(){
     if(durEl) durEl.textContent = txt;
     if(floatTimerEl) floatTimerEl.textContent = txt;
   }, 1000);
+}
+
+function _onCallConnectionFailed(){
+  try{
+    const statusText = document.getElementById('callStatusText');
+    if(statusText) statusText.innerHTML = '<span style="color:#f59e0b;font-weight:900">⚠️ تعذر الاتصال الصوتي عبر الشبكة - جرّب الاتصال الهاتفي</span>';
+    const btn = document.getElementById('callBtnCellularFallback');
+    if(btn && _currentVoiceCall && _currentVoiceCall.targetPhone) btn.style.display = 'block';
+    if(typeof showToast === 'function') showToast('تعذر الاتصال الصوتي - استخدم زر الاتصال الهاتفي 📞', 'warn', 4000);
+  }catch(e){}
+}
+
+// فحص تدفق الصوت فعلياً مع محاولة إنعاش تلقائية للـ ICE قبل إظهار التحذير
+function _checkVoiceMediaFlow(isFinal = false){
+  try{
+    const pc = _currentVoiceCall && _currentVoiceCall.pc;
+    if(!pc || typeof pc.getStats !== 'function') return;
+    pc.getStats().then(function(stats){
+      try{
+        let inboundBytes = 0, hasAudio = false;
+        stats.forEach(function(r){
+          if(r && r.type === 'inbound-rtp' && r.kind === 'audio'){ hasAudio = true; inboundBytes += (r.bytesReceived || 0); }
+        });
+        if(_currentVoiceCall && _currentVoiceCall.state === 'connected' && hasAudio && inboundBytes <= 0){
+          if(!isFinal){
+            try{ if(typeof pc.restartIce === 'function') pc.restartIce(); }catch(e){}
+          } else {
+            _onCallConnectionFailed();
+          }
+        }
+      }catch(e){}
+    }).catch(()=>{});
+  }catch(e){}
 }
 
 function _onCallRejected(msg = "تم إنهاء المكالمة"){
@@ -36050,20 +36493,22 @@ export function endVoiceCall(reason = 'user_ended'){
   const sb = window.supabase || supabase;
 
   if(_currentVoiceCall){
-    if(_currentVoiceCall.timeout) clearTimeout(_currentVoiceCall.timeout);
-    if(_currentVoiceCall.pulseInterval) clearInterval(_currentVoiceCall.pulseInterval);
+    const endedCall = _currentVoiceCall;
+    _dismissedCallIds.add(endedCall.callId);
+    _closeCallDeviceNotifications(endedCall.callId);
 
-    if(_currentVoiceCall.localStream){
-      _currentVoiceCall.localStream.getTracks().forEach(t => t.stop());
+    if(endedCall.timeout) clearTimeout(endedCall.timeout);
+    if(endedCall.pulseInterval) clearInterval(endedCall.pulseInterval);
+    if(endedCall.pushReRingTimer) clearTimeout(endedCall.pushReRingTimer);
+    if(endedCall.mediaCheckTimer) clearTimeout(endedCall.mediaCheckTimer);
+    if(endedCall.mediaFinalCheckTimer) clearTimeout(endedCall.mediaFinalCheckTimer);
+
+    if(endedCall.localStream){
+      endedCall.localStream.getTracks().forEach(t => t.stop());
     }
 
-    if(_voiceAudioSourceNode){
-      try{ _voiceAudioSourceNode.disconnect(); }catch(e){}
-      _voiceAudioSourceNode = null;
-    }
-
-    if(_currentVoiceCall.pc){
-      try{ _currentVoiceCall.pc.close(); }catch(e){}
+    if(endedCall.pc){
+      try{ endedCall.pc.close(); }catch(e){}
     }
 
     if(_callSignalChannel && reason !== 'remote_ended'){
@@ -36071,9 +36516,45 @@ export function endVoiceCall(reason = 'user_ended'){
         _callSignalChannel.send({
           type: 'broadcast',
           event: 'call_signal',
-          payload: { callId: _currentVoiceCall.callId, type: 'ended' }
+          payload: { callId: endedCall.callId, type: 'ended' }
         });
       }catch(e){}
+    }
+
+    // إذا أنهى المتصل المكالمة قبل الرد: أوقف رنين المستلم + أرسل إشعار مكالمة فائتة + حدث حالة الإشارة في القاعدة
+    if(endedCall.role === 'caller' && endedCall.state !== 'connected' && reason !== 'remote_ended' && reason !== 'callee_rejected' && reason !== 'reset'){
+      const endPayload = { callId: endedCall.callId, type: 'ended' };
+      if(endedCall.outgoingPulseChannels){
+        Object.values(endedCall.outgoingPulseChannels).forEach(entry => {
+          try {
+            if(entry && entry.channel && entry.ready){
+              entry.channel.send({ type: 'broadcast', event: 'call_ended', payload: endPayload });
+            }
+          } catch(e){}
+        });
+      }
+      if(typeof window.dispatchCallPushNotification === 'function'){
+        window.dispatchCallPushNotification(endedCall.targetUid, endedCall.callerName, endedCall.callId, endedCall.convId, 'missed').catch(()=>{});
+      }
+      if(sb && endedCall.signalRowId && endedCall.signalPayload){
+        try {
+          const cancelledPayload = { ...endedCall.signalPayload, cancelled: true };
+          sb.from("chat_messages")
+            .update({ text: `[CALL_SIGNAL:${endedCall.callId}:${encodeURIComponent(JSON.stringify(cancelledPayload))}]` })
+            .eq("id", endedCall.signalRowId)
+            .then(()=>{});
+        } catch(e){}
+      }
+    }
+
+    // تنظيف قنوات النبض المفتوحة لتفادي تراكم القنوات
+    if(endedCall.outgoingPulseChannels && sb && typeof sb.removeChannel === 'function'){
+      Object.values(endedCall.outgoingPulseChannels).forEach(entry => {
+        if(entry && entry.channel){
+          try{ sb.removeChannel(entry.channel); }catch(e){}
+        }
+      });
+      endedCall.outgoingPulseChannels = {};
     }
 
     _currentVoiceCall = null;
@@ -36153,16 +36634,10 @@ export function toggleSpeakerPhone(){
   const icon = document.getElementById("callSpeakerIcon");
   const text = document.getElementById("callSpeakerText");
 
-  // تضخيم الصوت في محرك Web Audio API إذا تم تفعيل مكبر الصوت
-  if(window._voiceAudioGainNode){
-    try {
-      window._voiceAudioGainNode.gain.value = _isSpeakerOn ? 2.2 : 1.0;
-    } catch(e){}
-  }
-
   const remoteAudio = document.getElementById("activeCallRemoteAudio");
   if(remoteAudio){
-    remoteAudio.volume = _isSpeakerOn ? 1.0 : 0.8;
+    remoteAudio.muted = false;
+    remoteAudio.volume = _isSpeakerOn ? 1.0 : 0.72;
   }
 
   if(icon) icon.textContent = _isSpeakerOn ? "🔊" : "🔈";
@@ -36188,67 +36663,65 @@ window.callCellularFallback = callCellularFallback;
 
 export async function acceptIncomingCall(){
   if(!_currentVoiceCall || !_currentVoiceCall.incomingData) return;
+  if(_currentVoiceCall.accepting || _currentVoiceCall.state === 'connected') return;
+  _currentVoiceCall.accepting = true;
+
+  const data = _currentVoiceCall.incomingData;
+  const callId = data.callId;
   _stopVoiceRingtone();
+  _closeCallDeviceNotifications(callId);
 
   // فك حظر الصوت بالمتصفح عبر التفاعل المباشر
   const actx = _getVoiceAudioCtx();
   if(actx && actx.state === 'suspended') actx.resume().catch(()=>{});
 
-  const remoteAudio = document.getElementById("activeCallRemoteAudio");
-  if(remoteAudio){
-    remoteAudio.play().catch(()=>{});
-  }
-
-  const data = _currentVoiceCall.incomingData;
-  const callId = data.callId;
+  const remoteAudio = _ensureRemoteAudioElement();
+  remoteAudio.play().catch(()=>{});
 
   let localStream = null;
   try {
     localStream = await _getCleanLocalAudioStream();
   } catch(err){
+    if(_currentVoiceCall) _currentVoiceCall.accepting = false;
     showToast("يرجى السماح بالوصول للميكروفون للرد على المكالمة 🎙️", "warn", 3500);
     rejectIncomingCall();
     return;
   }
 
-  const pc = new RTCPeerConnection({ iceServers: VOICE_ICE_SERVERS });
-  localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
-
-  pc.ontrack = (event) => {
-    _setupRemoteAudioPlayback(event);
-  };
-
-  pc.onconnectionstatechange = () => {
-    if(pc.connectionState === 'connected') _onCallConnected();
-    else if(pc.connectionState === 'failed'){
-      try{ pc.restartIce(); }catch(e){}
-    }
-  };
-
-  pc.oniceconnectionstatechange = () => {
-    if(pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed'){
-      _onCallConnected();
-    }
-  };
-
   const localIceCandidates = [];
-  pc.onicecandidate = (e) => {
-    if(e.candidate){
-      localIceCandidates.push(e.candidate);
-      if(_callSignalChannel){
-        _callSignalChannel.send({
-          type: 'broadcast',
-          event: 'call_signal',
-          payload: { callId, type: 'ice-candidate', candidate: e.candidate }
-        });
-      }
-    }
-  };
+  const pendingOutgoingCandidates = [];
 
-  _currentVoiceCall.pc = pc;
   _currentVoiceCall.localStream = localStream;
   _currentVoiceCall.localIceCandidates = localIceCandidates;
-  _currentVoiceCall.pendingCandidates = [];
+  _currentVoiceCall.pendingCandidates = _currentVoiceCall.pendingCandidates || [];
+  _currentVoiceCall.pendingOutgoingCandidates = pendingOutgoingCandidates;
+  _currentVoiceCall.signalSubscribed = false;
+
+  const pc = _createVoicePeerConnection({
+    callId,
+    localStream,
+    onIceCandidate: (candidate) => {
+      localIceCandidates.push(candidate);
+      if(_currentVoiceCall && _currentVoiceCall.callId === callId){
+        if(_callSignalChannel && _currentVoiceCall.signalSubscribed){
+          _callSignalChannel.send({
+            type: 'broadcast',
+            event: 'call_signal',
+            payload: { callId, type: 'ice-candidate', candidate }
+          });
+        } else {
+          pendingOutgoingCandidates.push(candidate);
+        }
+      }
+    },
+    onConnected: () => _onCallConnected(),
+    onFailed: () => _onCallConnectionFailed()
+  });
+
+  if(_currentVoiceCall) _currentVoiceCall.pc = pc;
+
+  const statusText = document.getElementById("callStatusText");
+  if(statusText) statusText.textContent = "جاري توصيل الصوت...";
 
   const sb = window.supabase || supabase;
   if(sb && typeof sb.channel === 'function'){
@@ -36261,35 +36734,43 @@ export async function acceptIncomingCall(){
 
         if(d.type === 'ice-candidate' && d.candidate){
           if(pc.remoteDescription){
-            try{ await pc.addIceCandidate(new RTCIceCandidate(d.candidate)); }catch(e){}
+            await _drainIceCandidates(pc, [d.candidate]);
           } else if(_currentVoiceCall){
             _currentVoiceCall.pendingCandidates.push(d.candidate);
           }
         } else if(d.type === 'ice_bundle' && Array.isArray(d.candidates)){
-          for(const c of d.candidates){
-            try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
+          if(pc.remoteDescription){
+            await _drainIceCandidates(pc, d.candidates);
+          } else if(_currentVoiceCall){
+            _currentVoiceCall.pendingCandidates.push(...d.candidates);
           }
         } else if(d.type === 'ended'){
           endVoiceCall('remote_ended');
         }
       });
 
+      let handledSub = false;
       _callSignalChannel.subscribe(async (status) => {
-        if(status === 'SUBSCRIBED'){
-          await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+        if(status !== 'SUBSCRIBED') return;
+        if(_currentVoiceCall && _currentVoiceCall.callId === callId){
+          _currentVoiceCall.signalSubscribed = true;
+        }
+        if(handledSub) return;
+        handledSub = true;
 
-          // تطبيق مرشحات المتصل القادمة مع العرض
-          if(Array.isArray(data.candidates)){
-            for(const c of data.candidates){
-              try{ await pc.addIceCandidate(new RTCIceCandidate(c)); }catch(e){}
-            }
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(data.sdp));
+          await _drainIceCandidates(pc, data.candidates);
+
+          if(_currentVoiceCall && Array.isArray(_currentVoiceCall.pendingCandidates) && _currentVoiceCall.pendingCandidates.length > 0){
+            await _drainIceCandidates(pc, _currentVoiceCall.pendingCandidates);
+            _currentVoiceCall.pendingCandidates = [];
           }
 
           const answer = await pc.createAnswer({ offerToReceiveAudio: true });
           await pc.setLocalDescription(answer);
-          await _waitForIceGathering(pc, 900);
+          await _waitForIceGathering(pc, 1600);
 
-          // إرسال الجواب ومرشحات الطرف المستقبل بنظام التكرار ثلاث مرات لضمان التقاط المتصل له
           const sendAnswer = () => {
             if(_callSignalChannel){
               _callSignalChannel.send({
@@ -36308,7 +36789,19 @@ export async function acceptIncomingCall(){
           setTimeout(sendAnswer, 400);
           setTimeout(sendAnswer, 1000);
 
+          if(pendingOutgoingCandidates.length > 0 && _callSignalChannel){
+            const batch = pendingOutgoingCandidates.splice(0, pendingOutgoingCandidates.length);
+            _callSignalChannel.send({
+              type: 'broadcast',
+              event: 'call_signal',
+              payload: { callId, type: 'ice_bundle', candidates: batch }
+            });
+          }
+
           _onCallConnected();
+        } catch(subErr){
+          console.warn("Incoming call SDP answer error:", subErr);
+          _onCallConnectionFailed();
         }
       });
 
@@ -36323,17 +36816,22 @@ export function rejectIncomingCall(){
   _stopVoiceRingtone();
   if(_currentVoiceCall && _currentVoiceCall.incomingData){
     const callId = _currentVoiceCall.incomingData.callId;
+    _dismissedCallIds.add(callId);
+    _closeCallDeviceNotifications(callId);
     const sb = window.supabase || supabase;
     if(sb && typeof sb.channel === 'function'){
       try {
         const ch = sb.channel('call_room_' + callId);
+        let sent = false;
         ch.subscribe((status) => {
-          if(status === 'SUBSCRIBED'){
+          if(status === 'SUBSCRIBED' && !sent){
+            sent = true;
             ch.send({
               type: 'broadcast',
               event: 'call_signal',
               payload: { callId, type: 'rejected' }
             });
+            setTimeout(() => { try{ sb.removeChannel(ch); }catch(e){} }, 1200);
           }
         });
       } catch(e){}
@@ -36343,12 +36841,13 @@ export function rejectIncomingCall(){
 }
 window.rejectIncomingCall = rejectIncomingCall;
 
-// معالجة بيانات الإشارة الواردة سواء من الـ Broadcast أو الـ Database
+// معالجة بيانات الإشارة الواردة سواء من الـ Broadcast أو الـ Database أو الإشعارات
 function _handleIncomingCallData(data){
   if(!data || !data.callId) return;
+  if(data.cancelled || _dismissedCallIds.has(data.callId)) return;
 
-  // تجاهل أي إشارة قديمة تجاوزت 40 ثانية
-  if(data.timestamp && (Date.now() - data.timestamp > 40000)) return;
+  // تجاهل أي إشارة قديمة تجاوزت 50 ثانية
+  if(data.timestamp && (Date.now() - Number(data.timestamp) > 50000)) return;
 
   // إذا كان المستخدم في مكالمة متصلة بالفعل
   if(_currentVoiceCall && _currentVoiceCall.state === 'connected'){
@@ -36356,15 +36855,20 @@ function _handleIncomingCallData(data){
       const sb = window.supabase || supabase;
       try {
         const ch = sb.channel('call_room_' + data.callId);
+        let sent = false;
         ch.subscribe((st) => {
-          if(st === 'SUBSCRIBED') ch.send({ type: 'broadcast', event: 'call_signal', payload: { callId: data.callId, type: 'busy' } });
+          if(st === 'SUBSCRIBED' && !sent){
+            sent = true;
+            ch.send({ type: 'broadcast', event: 'call_signal', payload: { callId: data.callId, type: 'busy' } });
+            setTimeout(() => { try{ sb.removeChannel(ch); }catch(e){} }, 1000);
+          }
         });
       }catch(e){}
     }
     return;
   }
 
-  // إذا كان الهاتف يرن بالفعل لنفس المكالمة، فقط نحدث الـ SDP والمرشحات دون إعادة الرنين
+  // إذا كان الهاتف يرن بالفعل لنفس المكالمة، نحدث الـ SDP والمرشحات دون إعادة الرنين
   if(_currentVoiceCall && _currentVoiceCall.callId === data.callId){
     if(data.sdp) _currentVoiceCall.incomingData.sdp = data.sdp;
     if(Array.isArray(data.candidates)) _currentVoiceCall.incomingData.candidates = data.candidates;
@@ -36384,8 +36888,124 @@ function _handleIncomingCallData(data){
 
   _renderCallModalUI('incoming');
   _startIncomingRingtone();
+
+  // إذا كان التطبيق في الخلفية أو الشاشة مقفلة: إطلاق إشعار فوري ملحّ مع أزرار الرد والرفض
+  if(document.hidden && typeof window.showDeviceNotification === 'function'){
+    const callerTitle = data.callerName || "مستخدم تسوق";
+    window.showDeviceNotification(`📞 مكالمة صوتية واردة من ${callerTitle}`, {
+      body: "اضغط الآن للرد على المكالمة الصوتية 📞",
+      icon: "/icon-192.png",
+      badge: "/icon-192.png",
+      requireInteraction: true,
+      renotify: true,
+      vibrate: [500, 200, 500, 200, 500, 200, 500],
+      tag: "call_" + data.callId,
+      actions: [
+        { action: "answer_call", title: "📞 رد الآن" },
+        { action: "decline_call", title: "❌ رفض" }
+      ],
+      data: {
+        type: "incoming_call",
+        callId: data.callId,
+        url: window.location.origin + "/#incoming-call-" + encodeURIComponent(data.callId)
+      }
+    });
+  }
 }
 window._handleIncomingCallData = _handleIncomingCallData;
+
+// فحص إشارات الاتصال الفائتة/الحديثة عند فتح التطبيق من إشعار أو استيقاظ الشاشة
+async function _checkPendingIncomingCallSignals(targetCallId = null, action = null){
+  if(!auth.currentUser) return false;
+  const myUid = auth.currentUser.uid;
+  const sb = window.supabase || supabase;
+  if(!sb || typeof sb.from !== 'function') return false;
+
+  if(action === 'reject' && targetCallId){
+    _dismissedCallIds.add(targetCallId);
+    _closeCallDeviceNotifications(targetCallId);
+    try {
+      const ch = sb.channel('call_room_' + targetCallId);
+      let sent = false;
+      ch.subscribe((status) => {
+        if(status === 'SUBSCRIBED' && !sent){
+          sent = true;
+          ch.send({ type: 'broadcast', event: 'call_signal', payload: { callId: targetCallId, type: 'rejected' } });
+          setTimeout(() => { try{ sb.removeChannel(ch); }catch(e){} }, 1200);
+        }
+      });
+    } catch(e){}
+    if(_currentVoiceCall && _currentVoiceCall.callId === targetCallId){
+      endVoiceCall('callee_rejected');
+    }
+    return true;
+  }
+
+  try {
+    const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
+    const cutoff = Date.now() - 55000;
+    let query = sb
+      .from("chat_messages")
+      .select("id,text,created_at,sender_uid")
+      .in("receiver_uid", candUids)
+      .gt("created_at", cutoff)
+      .order("created_at", { ascending: false })
+      .limit(12);
+
+    if(targetCallId){
+      query = query.ilike("text", `[CALL_SIGNAL:${targetCallId}:%`);
+    } else {
+      query = query.ilike("text", `[CALL_SIGNAL:%`);
+    }
+
+    const { data: rows } = await query;
+    if(!rows || !rows.length) return false;
+
+    for(const row of rows){
+      if(!row || !row.text || !row.text.startsWith('[CALL_SIGNAL:')) continue;
+      if(candUids.includes(row.sender_uid)) continue;
+      try {
+        const raw = row.text.slice(row.text.indexOf(':') + 1);
+        const jsonPart = decodeURIComponent(raw.slice(raw.indexOf(':') + 1, -1));
+        const callData = JSON.parse(jsonPart);
+        if(!callData || !callData.callId || callData.cancelled || _dismissedCallIds.has(callData.callId)) continue;
+        if(targetCallId && callData.callId !== targetCallId) continue;
+
+        _handleIncomingCallData(callData);
+        if(action === 'answer' && _currentVoiceCall && _currentVoiceCall.callId === callData.callId){
+          setTimeout(() => {
+            if(_currentVoiceCall && _currentVoiceCall.callId === callData.callId && !_currentVoiceCall.accepting){
+              acceptIncomingCall();
+            }
+          }, 120);
+        }
+        return true;
+      } catch(e){}
+    }
+  } catch(e){
+    console.warn("_checkPendingIncomingCallSignals notice:", e);
+  }
+  return false;
+}
+window._checkPendingIncomingCallSignals = _checkPendingIncomingCallSignals;
+
+async function _resolvePendingCallRoute(){
+  const pending = window._pendingCallRoute;
+  if(!pending || !pending.callId) return;
+  if(!auth.currentUser) return;
+  const { callId, action } = pending;
+  window._pendingCallRoute = null;
+  const found = await _checkPendingIncomingCallSignals(callId, action);
+  if(!found && action !== 'reject'){
+    if(typeof showToast === 'function'){
+      showToast("انتهت المكالمة قبل الرد — يمكنك معاودة الاتصال من المحادثات 📵", "info", 3200);
+    }
+  }
+  if(window.location.hash.startsWith('#incoming-call-') || window.location.hash.startsWith('#answer-call-') || window.location.hash.startsWith('#reject-call-')){
+    try { history.replaceState(null, '', window.location.pathname + window.location.search + '#home'); } catch(e){}
+  }
+}
+window._resolvePendingCallRoute = _resolvePendingCallRoute;
 
 // مستمع المكالمات الواردة للمستخدم المسجل عبر كافة معرفات حساباته الموحدة
 function initIncomingVoiceCallsListener(){
@@ -36396,15 +37016,65 @@ function initIncomingVoiceCallsListener(){
   if(!sb || typeof sb.channel !== 'function') return;
 
   try {
-    const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
+    if(_incomingCallInitUid !== myUid || _incomingCallChannels.length === 0){
+      _incomingCallChannels.forEach(ch => { try{ sb.removeChannel(ch); }catch(e){} });
+      _incomingCallChannels = [];
+      _incomingCallInitUid = myUid;
 
-    candUids.forEach(uid => {
-      const userChannel = sb.channel('user_call_channel_' + uid);
-      userChannel.on('broadcast', { event: 'incoming_call' }, (payload) => {
-        if(payload && payload.payload) _handleIncomingCallData(payload.payload);
+      const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
+
+      candUids.forEach(uid => {
+        const userChannel = sb.channel('user_call_channel_' + uid);
+        userChannel.on('broadcast', { event: 'incoming_call' }, (payload) => {
+          if(payload && payload.payload) _handleIncomingCallData(payload.payload);
+        });
+        userChannel.on('broadcast', { event: 'call_ended' }, (payload) => {
+          const d = payload && payload.payload;
+          if(d && d.callId){
+            _dismissedCallIds.add(d.callId);
+            _closeCallDeviceNotifications(d.callId);
+            if(_currentVoiceCall && _currentVoiceCall.callId === d.callId && _currentVoiceCall.state !== 'connected'){
+              endVoiceCall('remote_ended');
+            }
+          }
+        });
+        userChannel.subscribe();
+        _incomingCallChannels.push(userChannel);
       });
-      userChannel.subscribe();
-    });
+    }
+
+    if(!_swCallMsgHooked){
+      _swCallMsgHooked = true;
+      if('serviceWorker' in navigator){
+        navigator.serviceWorker.addEventListener('message', (event) => {
+          const msg = event && event.data;
+          if(!msg) return;
+          if(msg.type === 'INCOMING_CALL_PUSH' && msg.callId){
+            _checkPendingIncomingCallSignals(msg.callId, 'ring');
+          } else if(msg.type === 'CALL_CANCELLED_PUSH' && msg.callId){
+            _dismissedCallIds.add(msg.callId);
+            _closeCallDeviceNotifications(msg.callId);
+            if(_currentVoiceCall && _currentVoiceCall.callId === msg.callId && _currentVoiceCall.state !== 'connected'){
+              endVoiceCall('remote_ended');
+            }
+          } else if(msg.type === 'HANDLE_CALL_HASH' && msg.url && msg.url.includes('#')){
+            window.location.hash = msg.url.slice(msg.url.indexOf('#'));
+            if(typeof window.handleUrlRouting === 'function') window.handleUrlRouting(true);
+          }
+        });
+      }
+      document.addEventListener('visibilitychange', () => {
+        if(!document.hidden && auth.currentUser){
+          _checkPendingIncomingCallSignals(null, null);
+        }
+      });
+    }
+
+    if(window._pendingCallRoute){
+      _resolvePendingCallRoute();
+    } else {
+      _checkPendingIncomingCallSignals(null, null);
+    }
 
   } catch(e){
     console.warn("Incoming voice call listener setup notice:", e);
@@ -36830,6 +37500,28 @@ export function handleUrlRouting(isHashChange = false){
         }
       }
     }, 600);
+    return;
+  }
+
+  // 8ب) المكالمات الصوتية الواردة من الإشعارات خارج الموقع / شاشة القفل
+  if(hash.startsWith('#incoming-call-') || hash.startsWith('#answer-call-') || hash.startsWith('#reject-call-')){
+    let action = 'ring';
+    let callId = '';
+    if(hash.startsWith('#answer-call-')){
+      action = 'answer';
+      callId = decodeURIComponent(hash.substring('#answer-call-'.length));
+    } else if(hash.startsWith('#reject-call-')){
+      action = 'reject';
+      callId = decodeURIComponent(hash.substring('#reject-call-'.length));
+    } else {
+      callId = decodeURIComponent(hash.substring('#incoming-call-'.length));
+    }
+    if(callId){
+      window._pendingCallRoute = { callId, action };
+      if(typeof window._resolvePendingCallRoute === 'function' && auth.currentUser){
+        window._resolvePendingCallRoute();
+      }
+    }
     return;
   }
 
