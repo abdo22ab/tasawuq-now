@@ -24,7 +24,7 @@ const DEFAULT_ABDO_CANONICAL_WALLET_UID = "NrYY8We8VDgBiEk98bbxvkyfq2N2";
 let _userWalletBalance = 0;
 let _walletUnsub = null;
 let _userPayOrderUnavailable = false;
-let _userRefundOrderUnavailable = false; // ✅ جديد: لتجنب تكرار محاولة RPC user_refund_order
+let _userRefundOrderUnavailable = false;
 let _admWalActiveTab = "cards";
 let _admAllCards = [];
 let _admAllLedger = [];
@@ -33,9 +33,6 @@ let _admDepTargetUser = null;
 
 let _bridge = {};
 
-/**
- * تهيئة جسر الاتصال بين وحدة المحفظة وبقية التطبيق
- */
 export function initWalletBridge(ctx = {}) {
   _bridge = { ..._bridge, ...ctx };
 }
@@ -157,7 +154,7 @@ function getActiveAdminRpcUid() {
   return "zoSxkP0PGPWx37J6GMQiOjVgiMC3";
 }
 
-// 1. استرجاع وتوحيد محفظة المستخدم ومعرفها الحقيقي المرجعي
+// 1. استرجاع وتوحيد محفظة المستخدم ومعرفها الحقيقي المرجعي (مع حل مشكلة UID المكرر)
 export async function resolveUserWalletState(uid, meta = {}) {
   const fallback = { balance: 0.00, updatedAt: Date.now(), targetUid: uid || "", candUids: uid ? [uid] : [] };
   if (!uid) return fallback;
@@ -238,8 +235,12 @@ export async function resolveUserWalletState(uid, meta = {}) {
     } catch (e) {}
   }
 
-  const candUids = Array.from(candSet);
+  // ✅ حل مشكلة UID المكرر: إضافة الـ canonical UID و primaryUid إجبارياً لقائمة البحث قبل جلب المحفظة
   const canonicalFallbackUid = primaryUid || getCanonWalletUid(uid, auth.currentUser?.uid === uid ? auth.currentUser : null, effectiveProf) || uid;
+  if (canonicalFallbackUid && !candSet.has(canonicalFallbackUid)) candSet.add(canonicalFallbackUid);
+  if (primaryUid && !candSet.has(primaryUid)) candSet.add(primaryUid);
+
+  const candUids = Array.from(candSet);
   const foundRows = [];
 
   try {
@@ -280,12 +281,19 @@ export async function resolveUserWalletState(uid, meta = {}) {
     return { balance: 0.00, updatedAt: Date.now(), targetUid: abdoCanon, candUids };
   }
 
-  if (foundRows.length > 0) {
-    foundRows.sort((a, b) => b.updatedAt - a.updatedAt);
-    const latestRow = foundRows[0];
-    const masterRow = primaryUid ? foundRows.find(r => r.uid === primaryUid) : null;
-    const chosen = (masterRow && masterRow.updatedAt >= latestRow.updatedAt) ? masterRow : latestRow;
-    return { balance: chosen.balance, updatedAt: chosen.updatedAt, targetUid: chosen.uid, candUids };
+  // اعتماد المحفظة المرجعية (canonical) إن وجدت، وإلا الأحدث زمنياً
+  const masterRow = primaryUid ? foundRows.find(r => r.uid === primaryUid) : null;
+  const canonRow = canonicalFallbackUid ? foundRows.find(r => r.uid === canonicalFallbackUid) : null;
+  const latestRow = foundRows.length > 0 ? foundRows.slice().sort((a, b) => b.updatedAt - a.updatedAt)[0] : null;
+
+  if (canonRow) {
+    return { balance: canonRow.balance, updatedAt: canonRow.updatedAt, targetUid: canonRow.uid, candUids };
+  }
+  if (masterRow && (!latestRow || masterRow.updatedAt >= latestRow.updatedAt)) {
+    return { balance: masterRow.balance, updatedAt: masterRow.updatedAt, targetUid: masterRow.uid, candUids };
+  }
+  if (latestRow) {
+    return { balance: latestRow.balance, updatedAt: latestRow.updatedAt, targetUid: latestRow.uid, candUids };
   }
 
   return { balance: 0.00, updatedAt: Date.now(), targetUid: canonicalFallbackUid, candUids };
@@ -486,12 +494,15 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
 
 // 5. تعليم الطلبية كمسترجَعة (يمنع الاسترجاع المزدوج) - لا يُفشل العملية الأساسية
 async function markOrderAsRefunded(orderNo, orderData = null) {
+  if (orderData) {
+    orderData.isRefunded = true;
+    orderData.refundedAt = Date.now();
+  }
   if (!orderNo) return;
   try {
     const sb = getSupabaseClient();
     if (!sb) return;
 
-    // نحاول تحديث الطلبية في جدول feedback عبر البحث عن الرسالة التي تحتوي رقم الطلب
     const { data: rows } = await sb
       .from("feedback")
       .select("id, message")
@@ -504,9 +515,9 @@ async function markOrderAsRefunded(orderNo, orderData = null) {
         try {
           const parsed = JSON.parse(row.message || "{}");
           if (String(parsed.orderNo || "") !== String(orderNo)) continue;
+          if (parsed.isRefunded) break;
           parsed.isRefunded = true;
           parsed.refundedAt = Date.now();
-          if (orderData && orderData.isRefunded) continue; // حماية إضافية
           await sb.from("feedback").update({ message: JSON.stringify(parsed) }).eq("id", row.id);
           break;
         } catch (e) {}
@@ -517,13 +528,7 @@ async function markOrderAsRefunded(orderNo, orderData = null) {
   }
 }
 
-// 5.b استرجاع قيمة طلبية ملغاة (Refund) - ✅ مُصلَح بالكامل
-// منطق الاسترجاع:
-//   ✅ مطعم اعتذر عن الطلب → استرجاع كامل
-//   ✅ الزبون ألغى قبل موافقة المطعم → استرجاع كامل
-//   ❌ الطلبية "جاهزة" (ready) → لا استرجاع
-//   ❌ الطلبية "مكتملة" (completed) → لا استرجاع
-//   ❌ مسترجعة مسبقاً (isRefunded) → لا استرجاع
+// 5.b استرجاع قيمة طلبية ملغاة (Refund) - مع حل مشكلة UID المكرر
 export async function refundOrderToWallet(uid, amount, orderNo, storeName, orderData = null) {
   if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
 
@@ -551,36 +556,44 @@ export async function refundOrderToWallet(uid, amount, orderNo, storeName, order
     return { ok: false, error: "خدمة المحفظة غير متصلة حالياً" };
   }
 
+  // ✅ حل مشكلة UID المكرر: نحوّل الـ uid إلى canonical UID قبل الاسترجاع
+  let resolvedUid = uid;
+  try {
+    const wState = await resolveUserWalletState(uid, {});
+    if (wState && wState.targetUid) resolvedUid = wState.targetUid;
+  } catch (e) {
+    console.warn("resolveUserWalletState in refund notice:", e);
+  }
+
   // 🎯 المحاولة 1: RPC مخصص للاسترجاع يسمح للزبون والمطعم والأدمن
   if (!_userRefundOrderUnavailable) {
     try {
       const { data: rpcRes, error: rpcErr } = await sb.rpc("user_refund_order", {
         p_order_no: String(orderNo || ""),
-        p_order_uid: String(uid || ""),
+        p_order_uid: String(resolvedUid || uid || ""),
         p_amount: amount,
         p_store_name: String(storeName || "المطعم")
       });
 
       if (rpcErr) {
         if (isRpcMissingError(rpcErr)) {
-          // RPC غير موجود → نفعّل العلم ونجرّب المسار القديم
           _userRefundOrderUnavailable = true;
         } else {
-          // خطأ حقيقي (صلاحيات، رصيد، إلخ) → نُبلّغ المستخدم
+          callShowToast("❌ خطأ استرجاع: " + (rpcErr.message || "غير معروف"), "error", 6000);
           return { ok: false, error: rpcErr.message || "تعذر تنفيذ الاسترجاع في الخادم" };
         }
       } else if (rpcRes) {
         if (rpcRes.ok) {
           const finalBal = Number(rpcRes.balance || 0);
-          // تحديث واجهة الزبون إن كان متصلاً
           const myCandUids = getCandUids(auth.currentUser?.uid);
-          if (uid && myCandUids.includes(uid)) {
+          if (resolvedUid && myCandUids.includes(resolvedUid)) {
             updateWalletUI(finalBal);
           }
-          // ✅ علّم الطلبية كمسترجَعة
           await markOrderAsRefunded(orderNo, orderData);
+          callShowToast(`✅ تم استرجاع ${Number(amount).toFixed(2)} د.ل لمحفظة الزبون`, "success", 4000);
           return { ok: true, balance: finalBal, oldBalance: rpcRes.oldBalance, txId: rpcRes.txId };
         }
+        callShowToast("❌ رفض الاسترجاع: " + (rpcRes.error || "غير معروف"), "error", 6000);
         return { ok: false, error: rpcRes.error || "فشل الاسترجاع" };
       }
     } catch (e) {
@@ -588,6 +601,7 @@ export async function refundOrderToWallet(uid, amount, orderNo, storeName, order
       if (isRpcMissingError(e)) {
         _userRefundOrderUnavailable = true;
       } else {
+        callShowToast("❌ خطأ اتصال: " + (e.message || "غير معروف"), "error", 6000);
         return { ok: false, error: e.message || "خطأ في الاتصال بخادم المحفظة" };
       }
     }
@@ -595,23 +609,24 @@ export async function refundOrderToWallet(uid, amount, orderNo, storeName, order
 
   // 🎯 المحاولة 2 (Fallback): المسار القديم عبر creditUserWallet (يعمل فقط مع الأدمن)
   const reason = `استرجاع قيمة طلبية ملغاة رقم #${orderNo || "—"} (${storeName || "المطعم"})`;
-  const res = await creditUserWallet(uid, amount, reason, {
+  const res = await creditUserWallet(resolvedUid || uid, amount, reason, {
     txType: "order_refund",
     orderNo,
     storeName
   });
 
   if (res && res.ok) {
-    // ✅ علّم الطلبية كمسترجَعة
     await markOrderAsRefunded(orderNo, orderData);
+    callShowToast(`✅ تم استرجاع ${Number(amount).toFixed(2)} د.ل (Fallback)`, "success", 4000);
     return res;
   }
 
-  // إذا فشل الـ Fallback أيضاً بسبب صلاحيات، نوضّح السبب
   const errMsg = (res && res.error) || "فشل الاسترجاع";
   if (errMsg.toLowerCase().includes("permission") || errMsg.toLowerCase().includes("denied") || errMsg.toLowerCase().includes("unauthorized")) {
+    callShowToast("❌ الاسترجاع يحتاج صلاحيات الأدمن", "error", 6000);
     return { ok: false, error: "الاسترجاع يحتاج صلاحيات الأدمن. اطلب من الإدارة الاسترجاع أو تواصل مع الدعم." };
   }
+  callShowToast("❌ فشل الاسترجاع: " + errMsg, "error", 6000);
   return { ok: false, error: errMsg };
 }
 
@@ -1322,7 +1337,6 @@ function renderAdminLedgerTable() {
   }).join("");
 }
 
-// فحص وإيداع يدوي لأي مستخدم
 window.onAdmDepPhoneInputChanged = () => {
   const rawQuery = (document.getElementById("admDepPhone")?.value || "").trim();
   if (!rawQuery) {
