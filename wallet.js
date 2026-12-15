@@ -24,6 +24,7 @@ const DEFAULT_ABDO_CANONICAL_WALLET_UID = "NrYY8We8VDgBiEk98bbxvkyfq2N2";
 let _userWalletBalance = 0;
 let _walletUnsub = null;
 let _userPayOrderUnavailable = false;
+let _userRefundOrderUnavailable = false; // ✅ جديد: لتجنب تكرار محاولة RPC user_refund_order
 let _admWalActiveTab = "cards";
 let _admAllCards = [];
 let _admAllLedger = [];
@@ -183,7 +184,6 @@ export async function resolveUserWalletState(uid, meta = {}) {
   if (isTargetAbdo) {
     abdoUids.forEach(au => candSet.add(au));
   } else if (sb) {
-    // توسيع قائمة المعرفات المربوطة من جداول phones و profiles
     try {
       let cleanPh = String((effectiveProf && (effectiveProf.phone || effectiveProf.local_phone || effectiveProf.localPhone)) || meta.userPhone || "").replace(/[^0-9]/g, "");
       if (!cleanPh && auth.currentUser && auth.currentUser.uid === uid && auth.currentUser.email) {
@@ -280,7 +280,6 @@ export async function resolveUserWalletState(uid, meta = {}) {
     return { balance: 0.00, updatedAt: Date.now(), targetUid: abdoCanon, candUids };
   }
 
-  // لباقي المستخدمين: اعتماد أحدث صف زمنياً (حتى لو كان رصيده 0.00) لمنع عودة أي رصيد قديم متروك بعد الصرف أو التحويل
   if (foundRows.length > 0) {
     foundRows.sort((a, b) => b.updatedAt - a.updatedAt);
     const latestRow = foundRows[0];
@@ -396,8 +395,7 @@ function isRpcMissingError(err) {
   const msg = String(err.message || "").toLowerCase();
   return code === "PGRST202" || err.status === 404 || msg.includes("could not find the function") || msg.includes("schema cache");
 }
-
-// 4. خصم رصيد من المحفظة (Debit) - ذري ومحمي ضد إنشاء أرصدة صفرية
+// 4. خصم رصيد من المحفظة (Debit) - ذري ومحمي
 export async function debitUserWallet(uid, amount, reason, meta = {}) {
   if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
   amount = Math.max(0, Number(amount) || 0);
@@ -457,7 +455,6 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
       return { ok: false, error: "نوع عملية الخصم غير مصرح به" };
     }
 
-    // استدعاء admin_deposit_wallet بعد التحقق القطعي من وجود الرصيد في نفس targetUid
     const debitNote = reason || meta.adminNote || (meta.txType === "order_payment" ? `دفع قيمة طلبية مطعم (${meta.storeName || "المطعم"})` : "خصم يدوي من الإدارة");
     const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_deposit_wallet", {
       p_admin_uid: getActiveAdminRpcUid(),
@@ -487,23 +484,135 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
   }
 }
 
-// 5. استرجاع قيمة طلبية ملغاة (Refund)
+// 5. تعليم الطلبية كمسترجَعة (يمنع الاسترجاع المزدوج) - لا يُفشل العملية الأساسية
+async function markOrderAsRefunded(orderNo, orderData = null) {
+  if (!orderNo) return;
+  try {
+    const sb = getSupabaseClient();
+    if (!sb) return;
+
+    // نحاول تحديث الطلبية في جدول feedback عبر البحث عن الرسالة التي تحتوي رقم الطلب
+    const { data: rows } = await sb
+      .from("feedback")
+      .select("id, message")
+      .eq("type", "restaurant_order")
+      .ilike("message", `%"orderNo":"${orderNo}"%`)
+      .limit(3);
+
+    if (Array.isArray(rows) && rows.length > 0) {
+      for (const row of rows) {
+        try {
+          const parsed = JSON.parse(row.message || "{}");
+          if (String(parsed.orderNo || "") !== String(orderNo)) continue;
+          parsed.isRefunded = true;
+          parsed.refundedAt = Date.now();
+          if (orderData && orderData.isRefunded) continue; // حماية إضافية
+          await sb.from("feedback").update({ message: JSON.stringify(parsed) }).eq("id", row.id);
+          break;
+        } catch (e) {}
+      }
+    }
+  } catch (e) {
+    console.warn("markOrderAsRefunded notice:", e);
+  }
+}
+
+// 5.b استرجاع قيمة طلبية ملغاة (Refund) - ✅ مُصلَح بالكامل
+// منطق الاسترجاع:
+//   ✅ مطعم اعتذر عن الطلب → استرجاع كامل
+//   ✅ الزبون ألغى قبل موافقة المطعم → استرجاع كامل
+//   ❌ الطلبية "جاهزة" (ready) → لا استرجاع
+//   ❌ الطلبية "مكتملة" (completed) → لا استرجاع
+//   ❌ مسترجعة مسبقاً (isRefunded) → لا استرجاع
 export async function refundOrderToWallet(uid, amount, orderNo, storeName, orderData = null) {
+  if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
+
+  amount = Math.max(0, Number(amount) || 0);
+  if (amount <= 0 || isNaN(amount)) {
+    return { ok: false, error: "المبلغ غير صحيح" };
+  }
+
+  // 🔒 فحوصات عدم الاسترجاع
   if (orderData) {
-    if (orderData.status === "completed" || orderData.completedAt || orderData.status === "ready") {
-      return { ok: false, error: "لا يمكن استرجاع رصيد طلبية مكتملة أو تم تسليمها للزبون بالفعل" };
+    const st = String(orderData.status || "").toLowerCase();
+    if (st === "ready") {
+      return { ok: false, error: "الطلبية جاهزة للاستلام، لا يمكن استرجاع قيمتها" };
+    }
+    if (st === "completed" || orderData.completedAt) {
+      return { ok: false, error: "الطلبية مكتملة ومُسلَّمة، لا يمكن استرجاع قيمتها" };
     }
     if (orderData.isRefunded) {
-      return { ok: false, error: "تم استرجاع رصيد هذه الطلبية بالفعل مسبقاً" };
+      return { ok: false, error: "تم استرجاع قيمة هذه الطلبية مسبقاً" };
     }
   }
 
-  return creditUserWallet(
-    uid,
-    amount,
-    `استرجاع قيمة طلبية ملغاة رقم #${orderNo || "—"} (${storeName || "المطعم"})`,
-    { txType: "order_refund", orderNo, storeName }
-  );
+  const sb = getSupabaseClient();
+  if (!sb || typeof sb.rpc !== "function") {
+    return { ok: false, error: "خدمة المحفظة غير متصلة حالياً" };
+  }
+
+  // 🎯 المحاولة 1: RPC مخصص للاسترجاع يسمح للزبون والمطعم والأدمن
+  if (!_userRefundOrderUnavailable) {
+    try {
+      const { data: rpcRes, error: rpcErr } = await sb.rpc("user_refund_order", {
+        p_order_no: String(orderNo || ""),
+        p_order_uid: String(uid || ""),
+        p_amount: amount,
+        p_store_name: String(storeName || "المطعم")
+      });
+
+      if (rpcErr) {
+        if (isRpcMissingError(rpcErr)) {
+          // RPC غير موجود → نفعّل العلم ونجرّب المسار القديم
+          _userRefundOrderUnavailable = true;
+        } else {
+          // خطأ حقيقي (صلاحيات، رصيد، إلخ) → نُبلّغ المستخدم
+          return { ok: false, error: rpcErr.message || "تعذر تنفيذ الاسترجاع في الخادم" };
+        }
+      } else if (rpcRes) {
+        if (rpcRes.ok) {
+          const finalBal = Number(rpcRes.balance || 0);
+          // تحديث واجهة الزبون إن كان متصلاً
+          const myCandUids = getCandUids(auth.currentUser?.uid);
+          if (uid && myCandUids.includes(uid)) {
+            updateWalletUI(finalBal);
+          }
+          // ✅ علّم الطلبية كمسترجَعة
+          await markOrderAsRefunded(orderNo, orderData);
+          return { ok: true, balance: finalBal, oldBalance: rpcRes.oldBalance, txId: rpcRes.txId };
+        }
+        return { ok: false, error: rpcRes.error || "فشل الاسترجاع" };
+      }
+    } catch (e) {
+      console.warn("refundOrderToWallet RPC notice:", e);
+      if (isRpcMissingError(e)) {
+        _userRefundOrderUnavailable = true;
+      } else {
+        return { ok: false, error: e.message || "خطأ في الاتصال بخادم المحفظة" };
+      }
+    }
+  }
+
+  // 🎯 المحاولة 2 (Fallback): المسار القديم عبر creditUserWallet (يعمل فقط مع الأدمن)
+  const reason = `استرجاع قيمة طلبية ملغاة رقم #${orderNo || "—"} (${storeName || "المطعم"})`;
+  const res = await creditUserWallet(uid, amount, reason, {
+    txType: "order_refund",
+    orderNo,
+    storeName
+  });
+
+  if (res && res.ok) {
+    // ✅ علّم الطلبية كمسترجَعة
+    await markOrderAsRefunded(orderNo, orderData);
+    return res;
+  }
+
+  // إذا فشل الـ Fallback أيضاً بسبب صلاحيات، نوضّح السبب
+  const errMsg = (res && res.error) || "فشل الاسترجاع";
+  if (errMsg.toLowerCase().includes("permission") || errMsg.toLowerCase().includes("denied") || errMsg.toLowerCase().includes("unauthorized")) {
+    return { ok: false, error: "الاسترجاع يحتاج صلاحيات الأدمن. اطلب من الإدارة الاسترجاع أو تواصل مع الدعم." };
+  }
+  return { ok: false, error: errMsg };
 }
 
 // 6. حماية الشحن من المحاولات العشوائية (Brute-Force Throttle)
@@ -665,7 +774,6 @@ window.copyTransferNumber = (num) => {
     prompt("انسخ رقم التحويل:", num);
   }
 };
-
 // 11. شحن الرصيد بكارت رقمي (Redeem Card)
 window.submitCardRecharge = async () => {
   if (!auth.currentUser) {
@@ -768,6 +876,7 @@ window.submitCardRecharge = async () => {
       statusBox.style.display = "block";
       statusBox.style.background = "#fef2f2";
       statusBox.style.color = "#991b1b";
+      statusBox.style.border = "1px solid #fecaca";
       statusBox.textContent = "حدث خطأ: " + e.message;
     }
   } finally {
@@ -1469,7 +1578,7 @@ async function loadAdminStoresPayouts() {
     orders.forEach(r => {
       let ord = {};
       try { ord = JSON.parse(r.message || "{}"); } catch (e) {}
-      if (ord.paymentMethod === "wallet" && ord.isPaid && ord.status !== "rejected") {
+      if (ord.paymentMethod === "wallet" && ord.isPaid && ord.status !== "rejected" && !ord.isRefunded) {
         const sId = ord.storeId || "unknown";
         if (!storesMap[sId]) {
           storesMap[sId] = {
@@ -1609,8 +1718,7 @@ export async function updateCartWalletBalance() {
   }
 }
 
-
-// 5. تحويل رصيد آمن وذري بين المستخدمين (P2P Wallet Transfer)
+// 15. تحويل رصيد آمن وذري بين المستخدمين (P2P Wallet Transfer)
 export async function transferWalletBalance(senderUid, recipientUid, amount, note = "", meta = {}) {
   if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
   amount = Math.max(0, Number(amount) || 0);
@@ -1659,6 +1767,7 @@ export async function transferWalletBalance(senderUid, recipientUid, amount, not
   }
 }
 
+// 16. التصديرات النهائية
 window.transferWalletBalance = transferWalletBalance;
 window.resolveUserWalletState = resolveUserWalletState;
 window.getUserWallet = getUserWallet;
@@ -1667,3 +1776,12 @@ window.updateWalletUI = updateWalletUI;
 window.setupUserWalletListener = setupUserWalletListener;
 window.loadAdminStoresPayouts = loadAdminStoresPayouts;
 window.updateCartWalletBalance = updateCartWalletBalance;
+
+export {
+  creditUserWallet,
+  debitUserWallet,
+  refundOrderToWallet,
+  transferWalletBalance,
+  recordWalletTx,
+  clearWalletSession
+};
