@@ -304,6 +304,29 @@ html.dark-mode .adminRow{background:#131a28}
 </div>
 </div>
 
+<div class="section" id="secBanned">
+<div class="sectionHeader" onclick="toggleSection('secBanned')">
+<div class="secIconWrap" style="background:linear-gradient(135deg,#dc2626,#7f1d1d);color:#fff">🚫</div>
+<div><div class="secTitle">الحظر النهائي من الموقع</div><div class="secSub">حظر مستخدم من كامل الموقع أو إلغاء الحظر</div></div>
+<span class="badge" id="bannedCountBadge" style="display:none">0</span>
+<div class="arrow">▼</div>
+</div>
+<div class="sectionBody">
+<div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;font-size:12.5px;color:#991b1b;margin-bottom:12px;line-height:1.8">
+🚫 <b>الحظر النهائي:</b> المستخدم المحظور لا يستطيع استخدام الموقع أو تسجيل الدخول إليه، وتظهر له رسالة «تم حظر حسابك نهائياً». ابحث عنه بالاسم أو اسم المستخدم (@username) أو رقم الهاتف أو رقم العضوية (#1001).
+</div>
+<div class="field">
+<label>🔍 البحث عن مستخدم</label>
+<input id="banSearchInput" type="text" placeholder="اكتب الاسم أو @username أو رقم الهاتف أو #رقم العضوية" onkeydown="if(event.key==='Enter'){searchUserForBan();}">
+</div>
+<button class="btn btn-primary" id="banSearchBtn" onclick="searchUserForBan()">🔍 بحث</button>
+<div id="banSearchResults" style="margin-top:12px"></div>
+<div style="margin-top:18px;font-weight:800;font-size:13.5px;color:var(--muted)">قائمة المحظورين (<span id="bannedCountTxt">0</span>)</div>
+<div id="bannedList" style="margin-top:8px"><div class="listEmpty">جاري التحميل...</div></div>
+<div class="status" id="banStatus"></div>
+</div>
+</div>
+
 <div class="section" id="secAdmins">
 <div class="sectionHeader" onclick="toggleSection('secAdmins')">
 <div class="secIconWrap" style="background:linear-gradient(135deg,#8b5cf6,#7c3aed);color:#fff">👥</div>
@@ -490,6 +513,7 @@ onAuthStateChanged(auth,async(user)=>{
   startLiveListeners();
   await loadLimits();
   await loadAdmins();
+  try { await loadBannedUsers(); } catch(e){}
 });
 
 function startLiveListeners(){
@@ -2357,6 +2381,143 @@ window.admWebExecuteDeposit = async()=>{
     window._isExecutingDeposit = false;
     if(btn){ btn.disabled = false; btn.textContent = "💾 تنفيذ العملية وتحديث الرصيد فوراً"; }
   }
+};
+
+/* ===== الحظر النهائي من الموقع (banned_users) ===== */
+let bannedCache = [];
+async function loadBannedUsers(){
+  const sb = window.supabase;
+  const listEl = document.getElementById("bannedList");
+  if(!sb || !listEl) return;
+  try{
+    const { data, error } = await sb.from("banned_users").select("*").order("created_at", { ascending: false }).limit(300);
+    if(error) throw error;
+    bannedCache = Array.isArray(data) ? data : [];
+    const active = bannedCache.filter(b => b && b.active !== false);
+    const cntTxt = document.getElementById("bannedCountTxt"); if(cntTxt) cntTxt.textContent = active.length;
+    const badge = document.getElementById("bannedCountBadge");
+    if(badge){ if(active.length){ badge.textContent = active.length; badge.style.display = "flex"; } else badge.style.display = "none"; }
+    if(!active.length){ listEl.innerHTML = `<div class="listEmpty">✅ لا يوجد مستخدمون محظورون حالياً</div>`; return; }
+    listEl.innerHTML = active.map(b => {
+      const name = esc(b.user_name || "مستخدم");
+      const ph = esc(b.phone || "");
+      const reason = esc(b.reason || "—");
+      const when = b.created_at ? new Date(Number(b.created_at)).toLocaleString("ar-LY") : "";
+      const safeId = String(b.id || "").replace(/[^A-Za-z0-9_-]/g, "");
+      return `<div class="item" style="border-color:#fecaca">
+        <div class="itTitle">🚫 ${name}</div>
+        <div class="itMeta">
+          ${b.id ? `🆔 <span style="direction:ltr;display:inline-block;font-family:monospace;font-size:11px">${esc(b.id)}</span><br>` : ""}
+          ${ph ? `📱 <span style="direction:ltr;display:inline-block">${ph}</span><br>` : ""}
+          📝 السبب: <b>${reason}</b><br>
+          🕒 بتاريخ: ${esc(when)}${b.banned_by_name ? " · بواسطة: " + esc(b.banned_by_name) : ""}
+        </div>
+        <button class="btn btn-success" style="padding:8px 14px;font-size:12.5px" onclick="unbanUser('${safeId}')">✅ إلغاء الحظر</button>
+      </div>`;
+    }).join("");
+  }catch(e){
+    listEl.innerHTML = `<div class="listEmpty" style="color:var(--danger)">⚠️ تعذر تحميل قائمة المحظورين: ${esc(e.message || e)}</div>`;
+  }
+}
+window.loadBannedUsers = loadBannedUsers;
+
+window.searchUserForBan = async () => {
+  const sb = window.supabase;
+  const q = (document.getElementById("banSearchInput")?.value || "").trim();
+  const box = document.getElementById("banSearchResults");
+  if(!box) return;
+  if(!sb){ box.innerHTML = `<div class="listEmpty">⚠️ قاعدة البيانات غير جاهزة</div>`; return; }
+  if(!q){ box.innerHTML = `<div class="listEmpty" style="color:var(--danger)">اكتب اسم المستخدم أو رقم الهاتف أو اسم المستخدم أو رقم العضوية</div>`; return; }
+  box.innerHTML = `<div class="listEmpty">⏳ جاري البحث...</div>`;
+  const clean = q.replace(/^[@#]/, "").replace(/[,()%]/g, " ").trim();
+  const digits = clean.replace(/[^0-9]/g, "");
+  const filters = [];
+  if(digits.length >= 3) filters.push(`phone.ilike.%${digits}%`);
+  if(clean){
+    const safeTxt = clean.replace(/[^\p{L}\p{N} _.-]/gu, "");
+    if(safeTxt) filters.push(`username.ilike.%${safeTxt}%`, `name.ilike.%${safeTxt}%`);
+  }
+  if(/^\d{1,7}$/.test(clean)) filters.push(`member_no.eq.${parseInt(clean,10)}`);
+  let rows = [];
+  try{
+    if(filters.length){
+      const { data, error } = await sb.from("profiles").select("id,name,username,phone,email,member_no").or(filters.join(",")).limit(15);
+      if(error) throw error;
+      rows = data || [];
+    }
+    if(!rows.length && /^[A-Za-z0-9_-]{20,}$/.test(q)){
+      const { data } = await sb.from("profiles").select("id,name,username,phone,email,member_no").eq("id", q).limit(3);
+      rows = data || [];
+    }
+  }catch(e){ box.innerHTML = `<div class="listEmpty" style="color:var(--danger)">⚠️ خطأ في البحث: ${esc(e.message||e)}</div>`; return; }
+  if(!rows.length){ box.innerHTML = `<div class="listEmpty" style="color:var(--danger)">❌ لم يُعثر على أي مستخدم مطابق</div>`; return; }
+  box.innerHTML = rows.map(u => {
+    const already = bannedCache.some(b => b && b.id === u.id && b.active !== false);
+    const safeId = String(u.id || "").replace(/[^A-Za-z0-9_-]/g, "");
+    return `<div class="item">
+      <div class="itTitle">👤 ${esc(u.name || "بدون اسم")}</div>
+      <div class="itMeta">
+        ${u.username ? `🏷️ <span style="direction:ltr;display:inline-block">@${esc(u.username)}</span><br>` : ""}
+        ${u.phone ? `📱 <span style="direction:ltr;display:inline-block">${esc(u.phone)}</span><br>` : ""}
+        ${u.email ? `📧 <span style="direction:ltr;display:inline-block">${esc(u.email)}</span><br>` : ""}
+        🔢 رقم العضوية: <b>#${esc(u.member_no != null ? u.member_no : "—")}</b>
+      </div>
+      ${already
+        ? `<div style="color:var(--danger);font-weight:800;font-size:12.5px">🚫 هذا المستخدم محظور حالياً</div>`
+        : `<div class="field" style="margin-bottom:8px"><label>📝 سبب الحظر (اختياري)</label><input id="banReason_${safeId}" type="text" maxlength="200" placeholder="مثال: مخالفة شروط الاستخدام / إعلانات مزيفة"></div>
+           <button class="btn btn-danger" onclick="banUserForever('${safeId}')">🚫 حظر نهائي من الموقع</button>`}
+    </div>`;
+  }).join("");
+};
+
+window.banUserForever = async (uid) => {
+  const sb = window.supabase;
+  const u = currentUser;
+  if(!sb || !uid || !u) return;
+  const { data: profRows } = await sb.from("profiles").select("id,name,username,phone,email").eq("id", uid).limit(1);
+  const row = (profRows && profRows[0]) || {};
+  const reasonEl = document.getElementById("banReason_" + uid);
+  const reason = ((reasonEl && reasonEl.value) || "").trim() || "مخالفة شروط الاستخدام";
+  const name = row.name || "مستخدم";
+  const emailLower = String(row.email || "").toLowerCase();
+  if(SUPER_ADMIN_UIDS.includes(uid) || (emailLower && SUPER_ADMIN_EMAILS.includes(emailLower))){
+    alert("⛔ لا يمكن حظر حساب المالك أو المشرف الرئيسي");
+    return;
+  }
+  if(!confirm(`⚠️ تأكيد الحظر النهائي:\n\n👤 ${name}\n🆔 ${uid}\n📱 ${row.phone || "—"}\n📝 السبب: ${reason}\n\nسيتم منع المستخدم من استخدام الموقع بالكامل وتسجيل خروجه فوراً.`)) return;
+  try{
+    const now = Date.now();
+    const { error } = await sb.from("banned_users").upsert({
+      id: uid,
+      uid: uid,
+      user_name: name,
+      phone: row.phone ? String(row.phone).replace(/[^0-9]/g, "") : null,
+      email: (row.email && !String(row.email).startsWith("wa_")) ? emailLower : null,
+      reason: reason,
+      banned_by: u.uid,
+      banned_by_name: u.displayName || u.email || "مشرف",
+      active: true,
+      created_at: now,
+      updated_at: now
+    }, { onConflict: "id" });
+    if(error) throw error;
+    const st = document.getElementById("banStatus"); if(st) st.textContent = "✅ تم حظر المستخدم نهائياً من الموقع";
+    await loadBannedUsers();
+    window.searchUserForBan();
+  }catch(e){ alert("❌ تعذر تنفيذ الحظر: " + (e.message || e)); }
+};
+
+window.unbanUser = async (uid) => {
+  const sb = window.supabase;
+  if(!sb || !uid) return;
+  if(!confirm("هل تريد إلغاء الحظر النهائي عن هذا المستخدم؟\nسيتمكن من استخدام الموقع وتسجيل الدخول من جديد.")) return;
+  try{
+    const { error } = await sb.from("banned_users").delete().eq("id", uid);
+    if(error) throw error;
+    const st = document.getElementById("banStatus"); if(st) st.textContent = "✅ تم إلغاء الحظر";
+    await loadBannedUsers();
+    if(document.getElementById("banSearchInput")?.value.trim()) window.searchUserForBan();
+  }catch(e){ alert("❌ تعذر إلغاء الحظر: " + (e.message || e)); }
 };
 
 window.addEventListener('beforeunload',(e)=>{if(hasBannerChanges){e.preventDefault();e.returnValue="";}});
