@@ -21064,6 +21064,20 @@ if(user){
 
 try { await window.resolveAndSyncUserProfile(user); } catch(e){}
 
+try { const _allowed = await window.enforceSiteBan(user); if(!_allowed) return; } catch(e){}
+
+try { if(typeof window.loadMyBlocks === 'function') window.loadMyBlocks(); } catch(e){}
+if(!window._banCheckTimer){
+  window._banCheckTimer = setInterval(async () => {
+    try {
+      const u = auth && auth.currentUser;
+      if(!u || window._siteBanned) return;
+      const b = await window.checkUserBanned(u);
+      if(b) window.enforceSiteBan(u);
+    } catch(e){}
+  }, 60000);
+}
+
 try { await loadDynamicAdmins(); } catch(e){}
 
 isAdmin = window.isUserAdmin(user, myProfile);
@@ -27791,6 +27805,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     targetCandUids,
     activeRoomIds
   };
+  if(typeof window.refreshChatBlockState === 'function') window.refreshChatBlockState(true);
   window._chatTargetTyping = false;
   window._chatRoomOnline = false;
   if(typeof cancelChatReply === 'function') cancelChatReply();
@@ -28034,6 +28049,16 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     const myUid2 = auth.currentUser ? auth.currentUser.uid : "";
     const myCandBubble = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid2) : [myUid2];
     const isMe = myCandBubble.includes(msg.sender_uid);
+
+    // 🚫 تجاهل الرسائل الجديدة الواردة من/إلى مستخدم محظور (السجل القديم قبل الحظر يبقى ظاهراً)
+    if(!isMe && msg.sender_uid){
+      const _senderRel = (typeof window.getBlockRelationSync === 'function') ? window.getBlockRelationSync(msg.sender_uid) : null;
+      if(_senderRel){
+        const _bAt = (window._myBlocks && window._myBlocks.at && window._myBlocks.at[_blockCanonUid(msg.sender_uid)]) || 0;
+        const _msgTs = Number(msg.created_at) || 0;
+        if(!_bAt || _msgTs >= _bAt - 5000) return;
+      }
+    }
 
     if(isMe){
       const normText = (msg.text || '').trim();
@@ -28289,6 +28314,8 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 export async function sendUserChatMessage(){
 
   if(!window._activeChat) return;
+
+  if(typeof window.guardChatNotBlocked === 'function' && await window.guardChatNotBlocked()) return;
 
   if(!auth.currentUser){
 
@@ -28790,6 +28817,8 @@ export async function openInbox(skipHistory){
 
     const sb = window.supabase || supabase;
 
+    try { if(typeof window.loadMyBlocks === 'function') await window.loadMyBlocks(); } catch(e){}
+
     const myCandUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
     const orParts = myCandUids.flatMap(u => [`p1.eq.${u}`, `p2.eq.${u}`]).join(',');
 
@@ -29014,6 +29043,8 @@ export async function openInbox(skipHistory){
               <div style="font-weight:800;font-size:14px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:flex;align-items:center;gap:4px">
 
                 <span>${escapeHtml(otherName)}</span>
+
+                ${(() => { const _rel = (typeof window.getBlockRelationSync === 'function') ? window.getBlockRelationSync(otherUid) : null; return _rel ? `<span style="font-size:10px;font-weight:800;background:#fee2e2;color:#b91c1c;padding:1px 6px;border-radius:6px;flex:0 0 auto">🚫 ${_rel === 'blocked_by_me' ? 'محظور' : 'حظرك'}</span>` : ''; })()}
 
                 ${unameSub}
 
@@ -30493,6 +30524,7 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
     showToast("يرجى تسجيل الدخول أولاً", "warn");
     return false;
   }
+  if(typeof window.guardChatNotBlocked === 'function' && await window.guardChatNotBlocked()) return false;
   const me = auth.currentUser;
   const canonicalMyUid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(me.uid) : me.uid;
   const activeChat = window._activeChat;
@@ -31867,6 +31899,8 @@ function stopVoiceRecordingAndSend(){
 async function uploadAndSendVoiceMessage(blob, durationSec){
 
   if(!blob || !window._activeChat || !auth.currentUser) return;
+
+  if(typeof window.guardChatNotBlocked === 'function' && await window.guardChatNotBlocked()) return;
 
   const me = auth.currentUser;
   const canonicalMyUid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(me.uid) : me.uid;
@@ -35268,6 +35302,13 @@ window.openSideMenu = function() {
   if(!overlay) return;
   overlay.classList.add('open');
   window.updateSideMenuData();
+  if(typeof window.loadMyBlocks === 'function'){
+    Promise.resolve(window.loadMyBlocks()).then(() => {
+      const b = document.getElementById('smdBlockedCount');
+      const n = (window._myBlocks && window._myBlocks.blocked) ? window._myBlocks.blocked.size : 0;
+      if(b){ b.textContent = n; b.style.display = n > 0 ? 'inline-block' : 'none'; }
+    }).catch(()=>{});
+  }
 };
 
 window.closeSideMenu = function(e) {
@@ -36340,6 +36381,9 @@ export async function startVoiceCall(options = {}){
     return;
   }
 
+  // 🚫 منع المكالمات بين المستخدمين المحظورين (في الاتجاهين)
+  if(typeof window.guardChatCallNotBlocked === 'function' && await window.guardChatCallNotBlocked(targetUid)) return;
+
   const myCands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
   if(targetUid === myUid || myCands.includes(targetUid)){
     showToast("لا يمكنك الاتصال بنفسك!", "info");
@@ -37146,6 +37190,11 @@ window.rejectIncomingCall = rejectIncomingCall;
 // معالجة بيانات الإشارة الواردة سواء من الـ Broadcast أو الـ Database أو الإشعارات
 function _handleIncomingCallData(data){
   if(!data || !data.callId) return;
+  // 🚫 تجاهل أي مكالمة واردة من مستخدم محظور أو حظرني
+  try {
+    const _callerRel = (typeof window.getBlockRelationSync === 'function') ? window.getBlockRelationSync(data.callerUid) : null;
+    if(_callerRel) return;
+  } catch(e){}
   if(data.cancelled || _dismissedCallIds.has(data.callId)) return;
 
   // تجاهل أي إشارة قديمة تجاوزت 50 ثانية
@@ -37661,6 +37710,7 @@ if(auth && auth.currentUser){
 }
 onAuthStateChanged(auth, (user) => {
   if(user){
+    if(window._siteBanned){ try { window.enforceSiteBan(user); } catch(e){} return; }
     initIncomingVoiceCallsListener();
     _initUserPresenceSystem();
   } else {
@@ -37961,3 +38011,367 @@ window.toggleCallMute = toggleCallMute;
 window.callCellularFallback = callCellularFallback;
 window.handleUrlRouting = handleUrlRouting;
 
+
+/* =========================================================================
+   🚫 نظام الحظر بين المستخدمين + الحظر النهائي من الموقع (Admin Ban)
+   يعتمد على جدولي Supabase: user_blocks و banned_users
+   ========================================================================= */
+
+function _blockCanonUid(uid){
+  if(!uid) return "";
+  try { return (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(uid) : String(uid); }
+  catch(e){ return String(uid); }
+}
+
+window._myBlocks = { blocked: new Set(), blockedBy: new Set(), at: {} };
+
+window.loadMyBlocks = async function(){
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  if(!me || !sb) return window._myBlocks;
+  try {
+    const myCands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+    const uniq = Array.from(new Set([me.uid, ...(myCands || [])].filter(Boolean)));
+    const { data, error } = await sb.from("user_blocks")
+      .select("blocker_uid,blocked_uid,created_at")
+      .or(`blocker_uid.in.(${uniq.join(",")}),blocked_uid.in.(${uniq.join(",")})`)
+      .limit(500);
+    if(error) throw error;
+    const blocked = new Set(), blockedBy = new Set(), at = {};
+    const myCanon = _blockCanonUid(me.uid);
+    (data || []).forEach(r => {
+      if(!r) return;
+      const b = _blockCanonUid(r.blocker_uid);
+      const t = _blockCanonUid(r.blocked_uid);
+      const ts = Number(r.created_at) || 0;
+      if(!b || !t) return;
+      if(b === myCanon || uniq.includes(r.blocker_uid)){ blocked.add(t); at[t] = Math.max(at[t] || 0, ts); }
+      else if(t === myCanon || uniq.includes(r.blocked_uid)){ blockedBy.add(b); at[b] = Math.max(at[b] || 0, ts); }
+    });
+    window._myBlocks = { blocked, blockedBy, at };
+  } catch(e){ console.warn("loadMyBlocks:", e && e.message); }
+  return window._myBlocks;
+};
+
+window.getBlockRelationSync = function(otherUid){
+  if(!otherUid || !window._myBlocks) return null;
+  const o = _blockCanonUid(otherUid);
+  if(window._myBlocks.blocked && window._myBlocks.blocked.has(o)) return 'blocked_by_me';
+  if(window._myBlocks.blockedBy && window._myBlocks.blockedBy.has(o)) return 'blocked_me';
+  return null;
+};
+
+window.getBlockRelation = async function(otherUid, refresh){
+  if(!otherUid) return null;
+  if(refresh !== false && typeof window.loadMyBlocks === 'function') await window.loadMyBlocks();
+  return window.getBlockRelationSync(otherUid);
+};
+
+window.guardChatNotBlocked = async function(){
+  const ac = window._activeChat;
+  if(!ac || !ac.targetUid) return false;
+  const rel = await window.getBlockRelation(ac.targetUid, true);
+  if(!rel) return false;
+  if(typeof window.refreshChatBlockState === 'function') window.refreshChatBlockState(false);
+  showToast(rel === 'blocked_me'
+    ? "🚫 تم حظرك — لا يمكنك إرسال رسائل إلى هذا المستخدم"
+    : "🚫 لا يمكنك مراسلة مستخدم قمت بحظره. ألغِ الحظر أولاً لإرسال الرسائل", "error", 3200);
+  return true;
+};
+
+window.guardChatCallNotBlocked = async function(targetUid){
+  const rel = await window.getBlockRelation(targetUid, true);
+  if(!rel) return false;
+  if(window._activeChat && _blockCanonUid(window._activeChat.targetUid) === _blockCanonUid(targetUid) && typeof window.refreshChatBlockState === 'function'){
+    window.refreshChatBlockState(false);
+  }
+  showToast(rel === 'blocked_me'
+    ? "🚫 تم حظرك — لا يمكنك إجراء مكالمة مع هذا المستخدم"
+    : "🚫 لا يمكنك إجراء مكالمة مع مستخدم قمت بحظره. ألغِ الحظر أولاً", "error", 3200);
+  return true;
+};
+
+window.refreshChatBlockState = async function(refresh){
+  const ac = window._activeChat;
+  if(!ac || !ac.targetUid) return;
+  if(refresh === true && typeof window.loadMyBlocks === 'function') await window.loadMyBlocks();
+  const rel = window.getBlockRelationSync(ac.targetUid);
+  const banner = document.getElementById("chatBlockBanner");
+  const bannerText = document.getElementById("chatBlockBannerText");
+  const unblockBtn = document.getElementById("chatBlockUnblockBtn");
+  const input = document.getElementById("chatMessageInput");
+  const btnAction = document.getElementById("btnChatAction");
+  const btnPlus = document.getElementById("btnChatPlusMenu");
+  const callBtn = document.getElementById("chatHeaderCallBtn");
+  const quickBar = document.getElementById("chatQuickRepliesBar");
+  const blockLabel = document.getElementById("chatMoreBlockLabel");
+  const blockItem = document.getElementById("chatMoreBlockItem");
+
+  if(blockLabel) blockLabel.textContent = (rel === 'blocked_by_me') ? "إلغاء الحظر" : "حظر مستخدم";
+  if(blockItem){
+    blockItem.classList.toggle("danger", rel !== 'blocked_by_me');
+    const iconEl = blockItem.querySelector("span");
+    if(iconEl) iconEl.textContent = (rel === 'blocked_by_me') ? "✅" : "🚫";
+  }
+
+  if(rel){
+    if(banner){
+      banner.classList.remove("hidden");
+      banner.style.display = "flex";
+      if(bannerText) bannerText.textContent = (rel === 'blocked_by_me')
+        ? "🚫 لقد حظرت هذا المستخدم — لا يمكنكما تبادل الرسائل أو إجراء المكالمات."
+        : "🚫 تم حظرك من قِبل هذا المستخدم — لا يمكنك مراسلته أو الاتصال به.";
+      if(unblockBtn) unblockBtn.style.display = (rel === 'blocked_by_me') ? "inline-block" : "none";
+    }
+    if(input){
+      input.disabled = true;
+      input.placeholder = (rel === 'blocked_by_me') ? "لا يمكنك مراسلة مستخدم حظرته" : "تم حظرك — لا يمكنك إرسال رسائل";
+      try { input.blur(); } catch(e){}
+    }
+    if(btnAction){ btnAction.disabled = true; btnAction.style.opacity = "0.45"; btnAction.style.pointerEvents = "none"; }
+    if(btnPlus){ btnPlus.disabled = true; btnPlus.style.opacity = "0.45"; btnPlus.style.pointerEvents = "none"; }
+    if(callBtn){ callBtn.disabled = true; callBtn.style.opacity = "0.45"; callBtn.style.pointerEvents = "none"; }
+    if(quickBar) quickBar.style.display = "none";
+    try { if(typeof closeChatPlusMenu === 'function') closeChatPlusMenu(); } catch(e){}
+  } else {
+    if(banner){ banner.classList.add("hidden"); banner.style.display = "none"; }
+    if(input){ input.disabled = false; input.placeholder = "اكتب رسالتك..."; }
+    if(btnAction){ btnAction.disabled = false; btnAction.style.opacity = ""; btnAction.style.pointerEvents = ""; }
+    if(btnPlus){ btnPlus.disabled = false; btnPlus.style.opacity = ""; btnPlus.style.pointerEvents = ""; }
+    if(callBtn){ callBtn.disabled = false; callBtn.style.opacity = ""; callBtn.style.pointerEvents = ""; }
+    if(quickBar) quickBar.style.display = "";
+  }
+};
+
+window.blockUser = async function(targetUid){
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  if(!me){ showToast("يرجى تسجيل الدخول أولاً", "warn"); return false; }
+  if(!targetUid) return false;
+  const sb = window.supabase || supabase;
+  const myCanon = _blockCanonUid(me.uid);
+  const targetCanon = _blockCanonUid(targetUid);
+  if(myCanon === targetCanon) return false;
+  const ac = window._activeChat;
+  const tName = (ac && _blockCanonUid(ac.targetUid) === targetCanon && ac.targetName) || "";
+  const row = {
+    id: myCanon + "_" + targetCanon,
+    blocker_uid: myCanon,
+    blocked_uid: targetCanon,
+    blocker_name: (myProfile && myProfile.name) || me.displayName || "",
+    blocked_name: tName || "",
+    created_at: Date.now()
+  };
+  try {
+    const { error } = await sb.from("user_blocks").upsert(row, { onConflict: "id" });
+    if(error) throw error;
+    await window.loadMyBlocks();
+    showToast("🚫 تم حظر المستخدم — لن يتمكن أي منكما من المراسلة أو الاتصال", "success", 3200);
+    if(typeof window.refreshChatBlockState === 'function') window.refreshChatBlockState(false);
+    return true;
+  } catch(e){
+    showToast("تعذر حظر المستخدم: " + ((e && e.message) || ""), "error", 3500);
+    return false;
+  }
+};
+
+window.unblockUserByUid = async function(targetUid){
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  if(!me || !targetUid) return false;
+  const sb = window.supabase || supabase;
+  const myCands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+  const myList = Array.from(new Set([me.uid, ...(myCands || [])].filter(Boolean)));
+  const targetCanon = _blockCanonUid(targetUid);
+  try {
+    const { error } = await sb.from("user_blocks").delete().in("blocker_uid", myList).eq("blocked_uid", targetCanon);
+    if(error) throw error;
+    await window.loadMyBlocks();
+    return true;
+  } catch(e){
+    showToast("تعذر إلغاء الحظر: " + ((e && e.message) || ""), "error", 3500);
+    return false;
+  }
+};
+
+window.toggleUserBlockFromChat = async function(){
+  try { if(typeof closeChatMoreMenu === 'function') closeChatMoreMenu(); } catch(e){}
+  const ac = window._activeChat;
+  if(!ac || !ac.targetUid) return;
+  const targetName = ac.targetName || "هذا المستخدم";
+  await window.loadMyBlocks();
+  const rel = window.getBlockRelationSync(ac.targetUid);
+  if(rel === 'blocked_by_me'){
+    if(!confirm(`هل تريد إلغاء الحظر عن "${targetName}"؟\nسيتمكن أي منكما من المراسلة وإجراء المكالمات من جديد.`)) return;
+    const ok = await window.unblockUserByUid(ac.targetUid);
+    if(ok){
+      showToast("✅ تم إلغاء الحظر", "success");
+      if(typeof window.refreshChatBlockState === 'function') window.refreshChatBlockState(false);
+    }
+    return;
+  }
+  if(rel === 'blocked_me'){
+    showToast("🚫 تم حظرك من قِبل هذا المستخدم", "warn", 3000);
+    return;
+  }
+  if(!confirm(`هل تريد حظر "${targetName}"؟\n\n• لن يتمكن أي منكما من إرسال رسائل أو إجراء مكالمات.\n• سجل المحادثات القديمة يبقى محفوظاً لدى الطرفين.\n• يمكنك إلغاء الحظر لاحقاً من قائمة «الأشخاص المحظورون».`)) return;
+  await window.blockUser(ac.targetUid);
+};
+
+/* ===== شاشة الأشخاص المحظورين (من القائمة الجانبية ☰) ===== */
+
+window.openBlockedUsersScreen = async function(){
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  if(!me){
+    showToast("يرجى تسجيل الدخول أولاً لعرض قائمة المحظورين", "warn");
+    const ao = document.getElementById("authOverlay");
+    if(ao){ ao.classList.remove("hidden"); ao.style.zIndex = "2500"; }
+    return;
+  }
+  const ov = document.getElementById("blockedUsersOverlay");
+  if(ov) ov.classList.remove("hidden");
+  await window.renderBlockedUsersList();
+};
+
+window.closeBlockedUsersScreen = function(){
+  const ov = document.getElementById("blockedUsersOverlay");
+  if(ov) ov.classList.add("hidden");
+};
+
+window.renderBlockedUsersList = async function(){
+  const listEl = document.getElementById("blockedUsersList");
+  const me = (typeof auth !== 'undefined' && auth) ? auth.currentUser : null;
+  const sb = window.supabase || supabase;
+  if(!listEl || !me || !sb) return;
+  listEl.innerHTML = `<div class="reportsEmpty">⏳ جاري التحميل...</div>`;
+  try {
+    const myCands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
+    const myList = Array.from(new Set([me.uid, ...(myCands || [])].filter(Boolean)));
+    const { data, error } = await sb.from("user_blocks")
+      .select("id,blocker_uid,blocked_uid,blocked_name,created_at")
+      .in("blocker_uid", myList)
+      .order("created_at", { ascending: false })
+      .limit(200);
+    if(error) throw error;
+    const seen = new Set();
+    const rows = (data || []).filter(r => {
+      if(!r || !r.blocked_uid) return false;
+      const k = _blockCanonUid(r.blocked_uid);
+      if(seen.has(k)) return false;
+      seen.add(k); return true;
+    });
+    if(!rows.length){
+      listEl.innerHTML = `<div style="text-align:center;padding:36px 16px;color:var(--muted)">
+        <div style="font-size:42px;margin-bottom:8px">🚫</div>
+        <div style="font-weight:800;font-size:15px;color:var(--text);margin-bottom:6px">لا يوجد أشخاص محظورون</div>
+        <div style="font-size:12px;line-height:1.8">يمكنك حظر أي مستخدم من قائمة الثلاث نقاط (⋮) داخل المحادثة معه</div>
+      </div>`;
+      return;
+    }
+    const profMap = {};
+    try {
+      const ids = rows.map(r => r.blocked_uid).filter(Boolean);
+      const { data: profs } = await sb.from("profiles").select("id,name,username,avatar").in("id", ids);
+      (profs || []).forEach(p => { if(p && p.id) profMap[p.id] = p; });
+    } catch(e){}
+    listEl.innerHTML = rows.map(r => {
+      const p = profMap[r.blocked_uid] || {};
+      const nm = (p.name && p.name !== "مستخدم") ? p.name : (r.blocked_name || "مستخدم");
+      const uname = p.username ? `@${escapeHtml(p.username)}` : "";
+      const dt = r.created_at ? new Date(Number(r.created_at)).toLocaleDateString("ar-LY") : "";
+      const safeUid = String(r.blocked_uid).replace(/[^A-Za-z0-9_-]/g, "");
+      const avHtml = p.avatar
+        ? `<img src="${escapeHtml(p.avatar)}" alt="" style="width:100%;height:100%;object-fit:cover;border-radius:50%">`
+        : escapeHtml((String(nm).trim()[0] || "👤").toUpperCase());
+      return `<div style="display:flex;align-items:center;gap:10px;padding:12px;background:var(--card);border:1.5px solid var(--border);border-radius:14px;margin-bottom:8px">
+        <div style="width:44px;height:44px;border-radius:50%;overflow:hidden;background:linear-gradient(135deg,#94a3b8,#64748b);color:#fff;display:flex;align-items:center;justify-content:center;font-weight:900;flex:0 0 auto">${avHtml}</div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:900;font-size:14px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(nm)}</div>
+          <div style="font-size:11.5px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${uname ? uname + " · " : ""}${dt ? "تاريخ الحظر: " + escapeHtml(dt) : ""}</div>
+        </div>
+        <button type="button" onclick="unblockUserFromList('${safeUid}')" style="background:#dcfce7;color:#166534;border:1.5px solid #86efac;border-radius:10px;padding:8px 12px;font-weight:800;font-size:12px;cursor:pointer;flex:0 0 auto;font-family:inherit">إلغاء الحظر</button>
+      </div>`;
+    }).join("");
+  } catch(e){
+    listEl.innerHTML = `<div class="reportsEmpty">⚠️ تعذر تحميل قائمة المحظورين</div>`;
+  }
+};
+
+window.unblockUserFromList = async function(uid){
+  const ok = await window.unblockUserByUid(uid);
+  if(ok){
+    showToast("✅ تم إلغاء الحظر", "success");
+    await window.renderBlockedUsersList();
+    if(window._activeChat && typeof window.refreshChatBlockState === 'function') window.refreshChatBlockState(false);
+  }
+};
+
+/* ===== الحظر النهائي من الموقع (من لوحة الأدمن) ===== */
+
+window.checkUserBanned = async function(user){
+  const u = user || (typeof auth !== 'undefined' && auth ? auth.currentUser : null);
+  if(!u) return null;
+  const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+  if(!sb) return null;
+  const cands = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(u.uid) : [u.uid];
+  const uidList = Array.from(new Set([u.uid, ...(cands || [])].filter(Boolean)));
+  const pickActive = rows => (Array.isArray(rows) ? rows.find(r => r && r.active !== false) : null) || null;
+  try {
+    const { data: byId } = await sb.from("banned_users").select("*").in("id", uidList).limit(5);
+    const hit = pickActive(byId);
+    if(hit) return hit;
+  } catch(e){}
+  const phones = new Set();
+  const addPhone = ph => { const d = String(ph || "").replace(/[^0-9]/g, ""); if(d.length >= 9) phones.add(d); };
+  if(myProfile && myProfile.phone) addPhone(myProfile.phone);
+  if(u.phoneNumber) addPhone(u.phoneNumber);
+  const em = String(u.email || "").toLowerCase();
+  if(em.startsWith("wa_")){ const m = em.match(/(\d{9,14})/); if(m) addPhone(m[1]); }
+  for(const ph of phones){
+    try {
+      const { data } = await sb.from("banned_users").select("*").eq("phone", ph).limit(5);
+      const hit = pickActive(data);
+      if(hit) return hit;
+    } catch(e){}
+  }
+  if(em && em.includes("@") && !em.startsWith("wa_")){
+    try {
+      const { data } = await sb.from("banned_users").select("*").eq("email", em).limit(5);
+      const hit = pickActive(data);
+      if(hit) return hit;
+    } catch(e){}
+  }
+  return null;
+};
+
+window.showSiteBanOverlay = function(ban){
+  let ov = document.getElementById("siteBanOverlay");
+  if(!ov){
+    ov = document.createElement("div");
+    ov.id = "siteBanOverlay";
+    ov.style.cssText = "position:fixed;inset:0;z-index:2147483000;background:linear-gradient(160deg,#111827,#1f2937);color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;direction:rtl;font-family:Cairo,system-ui,sans-serif";
+    (document.body || document.documentElement).appendChild(ov);
+  }
+  const reason = (ban && ban.reason) ? String(ban.reason) : "";
+  ov.innerHTML = `<div style="max-width:380px;width:100%;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.14);border-radius:22px;padding:28px 22px;box-shadow:0 20px 60px rgba(0,0,0,.45)">
+    <div style="width:74px;height:74px;border-radius:50%;background:rgba(239,68,68,.18);display:flex;align-items:center;justify-content:center;margin:0 auto 16px;font-size:36px">🚫</div>
+    <h2 style="margin:0 0 8px;font-size:21px;font-weight:900">تم حظر حسابك نهائياً</h2>
+    <p style="margin:0 0 12px;font-size:14px;line-height:1.9;color:#e5e7eb">لقد تم حظر حسابك من موقع <b>تسوق الآن</b> من قِبل الإدارة، ولا يمكنك استخدام التطبيق أو تسجيل الدخول مرة أخرى.</p>
+    ${reason ? `<div style="background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.35);border-radius:12px;padding:10px 12px;font-size:13px;margin-bottom:14px;line-height:1.8"><b>سبب الحظر:</b> ${escapeHtml(reason)}</div>` : ""}
+    <p style="margin:0 0 16px;font-size:12.5px;color:#9ca3af;line-height:1.8">إذا كنت تعتقد أن هذا الحظر حدث بالخطأ، تواصل مع إدارة الموقع عبر الواتساب: <b style="direction:ltr;display:inline-block">0928476784</b></p>
+    <button type="button" onclick="window.__siteBanLogout()" style="background:#ef4444;color:#fff;border:none;border-radius:12px;padding:11px 22px;font-weight:800;font-size:14px;cursor:pointer;font-family:inherit">تسجيل الخروج</button>
+  </div>`;
+  ov.style.display = "flex";
+};
+
+window.__siteBanLogout = async function(){
+  try { await signOut(auth); } catch(e){}
+  try { window.location.reload(); } catch(e){}
+};
+
+window.enforceSiteBan = async function(user){
+  const ban = await window.checkUserBanned(user);
+  if(!ban) return true;
+  window._siteBanned = true;
+  try { window.showSiteBanOverlay(ban); } catch(e){}
+  try { await signOut(auth); } catch(e){}
+  return false;
+};
