@@ -4687,7 +4687,66 @@ window.openInbox = window.openInbox || function() {
 <!-- حقول اختيار الصورة الشخصية والغلاف خارج النوافذ المخفية لضمان الاستجابة 100% على كل الأجهزة -->
 <input type="file" id="profileAvatarInput" accept="image/*" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleProfileAvatarSelected(event)">
 <input type="file" id="directProfileCoverInput" accept="image/*" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleDirectProfileCoverUpload(event)">
+  <!-- 🔒 نافذة إغلاق حساب المطعم -->
+<div id="storeCloseAccountOverlay" class="overlay hidden" style="z-index:7600">
+  <div class="sheet" style="max-width:440px;border-radius:18px;padding:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h3 style="margin:0;font-size:16px;font-weight:900">🔒 إغلاق حساب المطعم</h3>
+      <button type="button" onclick="closeStoreCloseModal()" class="universalCloseBtn">✕</button>
+    </div>
 
+    <input type="hidden" id="scaStoreId">
+
+    <div style="background:#f8fafc;border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:10px;font-size:12.5px">
+      <div>المطعم: <b id="scaStoreName">—</b></div>
+      <div style="margin-top:4px">نسبة العقد: <b id="scaContractRate">5%</b></div>
+      <div style="margin-top:4px">المتبقي منذ آخر إغلاق: <b id="scaRemainingGross">0.00 د.ل</b> (<span id="scaRemainingCount">0</span> طلب)</div>
+      <div style="margin-top:4px;font-size:11.5px;color:var(--muted)">آخر طلبية: #<span id="scaLastOrderNo">—</span></div>
+    </div>
+
+    <div class="field" style="margin-bottom:8px">
+      <label style="font-size:12px;font-weight:800">نوع الإغلاق</label>
+      <select id="scaPeriodType" style="width:100%;padding:9px;border-radius:10px;border:1px solid var(--border);font-family:inherit;background:var(--card);color:var(--text)">
+        <option value="manual">يدوي</option>
+        <option value="weekly">أسبوعي</option>
+        <option value="monthly">شهري</option>
+      </select>
+    </div>
+
+    <div class="field" style="margin-bottom:8px">
+      <label style="font-size:12px;font-weight:800">نسبة العمولة (%) — قابلة للتعديل</label>
+      <input type="number" id="scaRateInput" min="0" max="100" step="0.5" oninput="admRecalcClosePreview()" style="width:100%;padding:9px;border-radius:10px;border:1.5px solid #0284c7;font-family:inherit;font-size:15px;font-weight:800;background:var(--card);color:var(--text);box-sizing:border-box">
+    </div>
+
+    <div class="field" style="margin-bottom:8px">
+      <label style="font-size:12px;font-weight:800">آخر طلبية (اختياري — اتركه فارغاً للإغلاق حتى الآن)</label>
+      <input type="text" id="scaLastOrderInput" placeholder="رقم الطلبية مثلاً: ORD-1234" style="width:100%;padding:9px;border-radius:10px;border:1px solid var(--border);font-family:inherit;background:var(--card);color:var(--text);box-sizing:border-box">
+    </div>
+
+    <div class="field" style="margin-bottom:10px">
+      <label style="font-size:12px;font-weight:800">ملاحظة (اختياري)</label>
+      <input type="text" id="scaNoteInput" placeholder="ملاحظة على الإغلاق..." style="width:100%;padding:9px;border-radius:10px;border:1px solid var(--border);font-family:inherit;background:var(--card);color:var(--text);box-sizing:border-box">
+    </div>
+
+    <div id="scaPreviewBox" style="display:none;background:#f0fdf4;border:1.5px solid #86efac;border-radius:10px;padding:10px;margin-bottom:12px;font-size:13px;color:#166534"></div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+      <button type="button" onclick="closeStoreCloseModal()" style="padding:11px;border-radius:10px;border:1px solid var(--border);background:var(--bg);color:var(--text);font-weight:800;font-size:13px;cursor:pointer;font-family:inherit">إلغاء</button>
+      <button type="button" id="scaConfirmBtn" onclick="admConfirmCloseAccount()" style="padding:11px;border-radius:10px;border:none;background:#dc2626;color:#fff;font-weight:900;font-size:13px;cursor:pointer;font-family:inherit">🔒 تأكيد الإغلاق</button>
+    </div>
+  </div>
+</div>
+
+<!-- 📜 نافذة سجل الإغلاقات -->
+<div id="storeSettlementsHistoryOverlay" class="overlay hidden" style="z-index:7600">
+  <div class="sheet" style="max-width:460px;border-radius:18px;padding:16px;max-height:85vh;overflow-y:auto">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+      <h3 style="margin:0;font-size:15px;font-weight:900" id="sshTitle">📜 سجل الإغلاقات</h3>
+      <button type="button" onclick="closeStoreSettlementsHistory()" class="universalCloseBtn">✕</button>
+    </div>
+    <div id="sshListBox"></div>
+  </div>
+</div>
 </body>
 
 </html>
