@@ -24,13 +24,11 @@ const DEFAULT_ABDO_CANONICAL_WALLET_UID = "NrYY8We8VDgBiEk98bbxvkyfq2N2";
 let _userWalletBalance = 0;
 let _walletUnsub = null;
 let _userPayOrderUnavailable = false;
-let _userRefundOrderUnavailable = false;
 let _admWalActiveTab = "cards";
 let _admAllCards = [];
 let _admAllLedger = [];
 let _admCardsFilter = "all";
 let _admDepTargetUser = null;
-let _admStoresCache = [];
 
 let _bridge = {};
 
@@ -151,11 +149,7 @@ function getSupabaseClient() {
 }
 
 function getActiveAdminRpcUid() {
-  const me = auth.currentUser;
-  if (me && (getAbdoUids().includes(me.uid) || (me.email && me.email.toLowerCase() === "abdoalk73@gmail.com"))) {
-    return me.uid;
-  }
-  return "zoSxkP0PGPWx37J6GMQiOjVgiMC3";
+  return "NrYY8We8VDgBiEk98bbxvkyfq2N2";
 }
 
 // 1. استرجاع وتوحيد محفظة المستخدم ومعرفها الحقيقي المرجعي
@@ -165,6 +159,7 @@ export async function resolveUserWalletState(uid, meta = {}) {
 
   const sb = getSupabaseClient();
   const candSet = new Set(getCandUids(uid));
+  if (meta && meta.walletUid) candSet.add(meta.walletUid);
   const abdoUids = getAbdoUids();
   const abdoCanon = getAbdoCanonicalWalletUid();
 
@@ -185,6 +180,7 @@ export async function resolveUserWalletState(uid, meta = {}) {
   if (isTargetAbdo) {
     abdoUids.forEach(au => candSet.add(au));
   } else if (sb) {
+    // توسيع قائمة المعرفات المربوطة من جداول phones و profiles
     try {
       let cleanPh = String((effectiveProf && (effectiveProf.phone || effectiveProf.local_phone || effectiveProf.localPhone)) || meta.userPhone || "").replace(/[^0-9]/g, "");
       if (!cleanPh && auth.currentUser && auth.currentUser.uid === uid && auth.currentUser.email) {
@@ -239,11 +235,8 @@ export async function resolveUserWalletState(uid, meta = {}) {
     } catch (e) {}
   }
 
-  const canonicalFallbackUid = primaryUid || getCanonWalletUid(uid, auth.currentUser?.uid === uid ? auth.currentUser : null, effectiveProf) || uid;
-  if (canonicalFallbackUid && !candSet.has(canonicalFallbackUid)) candSet.add(canonicalFallbackUid);
-  if (primaryUid && !candSet.has(primaryUid)) candSet.add(primaryUid);
-
   const candUids = Array.from(candSet);
+  const canonicalFallbackUid = primaryUid || getCanonWalletUid(uid, auth.currentUser?.uid === uid ? auth.currentUser : null, effectiveProf) || uid;
   const foundRows = [];
 
   try {
@@ -284,10 +277,35 @@ export async function resolveUserWalletState(uid, meta = {}) {
     return { balance: 0.00, updatedAt: Date.now(), targetUid: abdoCanon, candUids };
   }
 
+  // لباقي المستخدمين: اعتماد أحدث صف زمنياً (حتى لو كان رصيده 0.00) لمنع عودة أي رصيد قديم متروك بعد الصرف أو التحويل
+  if (meta && meta.walletUid) {
+    const exactRow = foundRows.find(r => r.uid === meta.walletUid);
+    if (exactRow) {
+      return { balance: exactRow.balance, updatedAt: exactRow.updatedAt, targetUid: exactRow.uid, candUids };
+    }
+    return { balance: 0.00, updatedAt: Date.now(), targetUid: meta.walletUid, candUids };
+  }
+
   if (foundRows.length > 0) {
     foundRows.sort((a, b) => b.updatedAt - a.updatedAt);
     const latestRow = foundRows[0];
     const masterRow = primaryUid ? foundRows.find(r => r.uid === primaryUid) : null;
+    const positiveRows = foundRows.filter(r => r.balance > 0);
+    if (positiveRows.length > 1 && sb && typeof sb.rpc === "function" && !_consolidateWalletUnavailable) {
+      const mergePrimary = (masterRow && masterRow.uid) || primaryUid || positiveRows[0].uid;
+      try {
+        const { data: mergeRes, error: mergeErr } = await sb.rpc("consolidate_user_wallets", {
+          p_primary_uid: mergePrimary,
+          p_alias_uids: positiveRows.map(r => r.uid)
+        });
+        if (!mergeErr && mergeRes && mergeRes.ok && typeof mergeRes.balance === "number") {
+          return { balance: Math.round(mergeRes.balance * 100) / 100, updatedAt: Date.now(), targetUid: mergePrimary, candUids };
+        }
+        if (mergeErr && isRpcMissingError(mergeErr)) {
+          _consolidateWalletUnavailable = true;
+        }
+      } catch (e) {}
+    }
     const chosen = (masterRow && masterRow.updatedAt >= latestRow.updatedAt) ? masterRow : latestRow;
     return { balance: chosen.balance, updatedAt: chosen.updatedAt, targetUid: chosen.uid, candUids };
   }
@@ -340,9 +358,11 @@ export async function recordWalletTx(uid, txType, amount, balanceBefore, balance
 }
 
 // 3. إضافة رصيد للمحفظة (Credit) - محمي عبر RPC
+let _userRefundOrderUnavailable = false;
+let _consolidateWalletUnavailable = false;
 export async function creditUserWallet(uid, amount, reason, meta = {}) {
   if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
-  amount = Math.max(0, Number(amount) || 0);
+  amount = Math.round(Math.max(0, Number(amount) || 0) * 100) / 100;
   if (amount <= 0 || isNaN(amount)) return { ok: false, error: "المبلغ غير صحيح" };
 
   const prof = getMyProfile();
@@ -360,7 +380,7 @@ export async function creditUserWallet(uid, amount, reason, meta = {}) {
   }
 
   const wState = await resolveUserWalletState(uid, meta);
-  uid = wState.targetUid || getCanonWalletUid(uid, auth.currentUser?.uid === uid ? auth.currentUser : null, { phone: meta.userPhone, name: meta.userName });
+  uid = meta.walletUid || wState.targetUid || getCanonWalletUid(uid, auth.currentUser?.uid === uid ? auth.currentUser : null, { phone: meta.userPhone, name: meta.userName });
   const targetCandUids = (wState.candUids && wState.candUids.length) ? wState.candUids : [uid];
 
   const sb = getSupabaseClient();
@@ -371,7 +391,7 @@ export async function creditUserWallet(uid, amount, reason, meta = {}) {
         p_target_uid: uid,
         p_amount: amount,
         p_type: "credit",
-        p_note: reason || meta.adminNote || (meta.txType === "order_refund" ? (`استرجاع قيمة طلبية #${meta.orderNo || ""} (${meta.storeName || "المطعم"})`) : "إيداع يدوي من الإدارة"),
+        p_note: reason || meta.adminNote || (meta.txType === "order_refund" ? (`استرجاع كامل قيمة طلبية #${meta.orderNo || ""} (${meta.storeName || "المطعم"})`) : "إيداع يدوي من الإدارة"),
         p_user_name: meta.userName || (prof && prof.name) || auth.currentUser?.displayName || "مستخدم",
         p_user_phone: meta.userPhone || (prof && prof.phone) || ""
       });
@@ -382,7 +402,7 @@ export async function creditUserWallet(uid, amount, reason, meta = {}) {
         if (auth.currentUser && targetCandUids.some(u => myCandUids.includes(u))) {
           updateWalletUI(finalBal);
         }
-        return { ok: true, balance: finalBal, oldBalance: rpcRes.oldBalance, txId: rpcRes.txId };
+        return { ok: true, balance: finalBal, oldBalance: rpcRes.oldBalance, txId: rpcRes.txId, walletUid: uid };
       }
       return { ok: false, error: (rpcRes && rpcRes.error) || "فشل تحديث المحفظة" };
     } catch (rpcE) {
@@ -400,10 +420,10 @@ function isRpcMissingError(err) {
   return code === "PGRST202" || err.status === 404 || msg.includes("could not find the function") || msg.includes("schema cache");
 }
 
-// 4. خصم رصيد من المحفظة (Debit) - ذري ومحمي
+// 4. خصم رصيد من المحفظة (Debit) - ذري ومحمي ضد إنشاء أرصدة صفرية
 export async function debitUserWallet(uid, amount, reason, meta = {}) {
   if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
-  amount = Math.max(0, Number(amount) || 0);
+  amount = Math.round(Math.max(0, Number(amount) || 0) * 100) / 100;
   if (amount <= 0 || isNaN(amount)) return { ok: false, error: "المبلغ غير صحيح" };
 
   const prof = getMyProfile();
@@ -443,7 +463,7 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
         if (payRes.ok) {
           const finalBal = Number(payRes.balance);
           if (auth.currentUser && isSelf) updateWalletUI(finalBal);
-          return { ok: true, balance: finalBal, oldBalance: payRes.oldBalance, txId: payRes.txId };
+          return { ok: true, balance: finalBal, oldBalance: payRes.oldBalance, txId: payRes.txId, walletUid: uid };
         }
         return { ok: false, error: payRes.error || "الرصيد غير كافٍ لإتمام الطلب", balance: payRes.balance };
       }
@@ -460,6 +480,7 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
       return { ok: false, error: "نوع عملية الخصم غير مصرح به" };
     }
 
+    // استدعاء admin_deposit_wallet بعد التحقق القطعي من وجود الرصيد في نفس targetUid
     const debitNote = reason || meta.adminNote || (meta.txType === "order_payment" ? `دفع قيمة طلبية مطعم (${meta.storeName || "المطعم"})` : "خصم يدوي من الإدارة");
     const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_deposit_wallet", {
       p_admin_uid: getActiveAdminRpcUid(),
@@ -480,7 +501,7 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
       }
       const finalBal = Number(rpcRes.balance);
       if (auth.currentUser && isSelf) updateWalletUI(finalBal);
-      return { ok: true, balance: finalBal, oldBalance: rpcRes.oldBalance, txId: rpcRes.txId };
+      return { ok: true, balance: finalBal, oldBalance: rpcRes.oldBalance, txId: rpcRes.txId, walletUid: uid };
     }
     return { ok: false, error: (rpcRes && rpcRes.error) || "فشلت عملية الخصم" };
   } catch (rpcE) {
@@ -489,127 +510,75 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
   }
 }
 
-// 5. تعليم الطلبية كمسترجَعة (يمنع الاسترجاع المزدوج)
-async function markOrderAsRefunded(orderNo, orderData = null) {
-  if (!orderNo) return;
-  try {
-    const sb = getSupabaseClient();
-    if (!sb) return;
-
-    const { data: rows } = await sb
-      .from("feedback")
-      .select("id, message")
-      .eq("type", "restaurant_order")
-      .ilike("message", `%"orderNo":"${orderNo}"%`)
-      .limit(3);
-
-    if (Array.isArray(rows) && rows.length > 0) {
-      for (const row of rows) {
-        try {
-          const parsed = JSON.parse(row.message || "{}");
-          if (String(parsed.orderNo || "") !== String(orderNo)) continue;
-          if (parsed.isRefunded) continue;
-          parsed.isRefunded = true;
-          parsed.refundedAt = Date.now();
-          await sb.from("feedback").update({ message: JSON.stringify(parsed) }).eq("id", row.id);
-          break;
-        } catch (e) {}
-      }
-    }
-  } catch (e) {
-    console.warn("markOrderAsRefunded notice:", e);
-  }
-}
-
-// 5.b استرجاع قيمة طلبية ملغاة (Refund)
+// 5. استرجاع كامل قيمة طلبية ملغاة (Refund) بنفس مبلغ الدفع ولنفس المحفظة المخصوم منها
 export async function refundOrderToWallet(uid, amount, orderNo, storeName, orderData = null) {
-  if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
-
-  amount = Math.max(0, Number(amount) || 0);
-  if (amount <= 0 || isNaN(amount)) {
-    return { ok: false, error: "المبلغ غير صحيح" };
-  }
-
   if (orderData) {
-    const st = String(orderData.status || "").toLowerCase();
-    if (st === "ready") {
-      return { ok: false, error: "الطلبية جاهزة للاستلام، لا يمكن استرجاع قيمتها" };
-    }
-    if (st === "completed" || orderData.completedAt) {
-      return { ok: false, error: "الطلبية مكتملة ومُسلَّمة، لا يمكن استرجاع قيمتها" };
+    if (orderData.status === "completed" || orderData.completedAt || orderData.status === "ready") {
+      return { ok: false, error: "لا يمكن استرجاع رصيد طلبية مكتملة أو تم تسليمها للزبون بالفعل" };
     }
     if (orderData.isRefunded) {
-      return { ok: false, error: "تم استرجاع قيمة هذه الطلبية مسبقاً" };
+      return { ok: false, error: "تم استرجاع رصيد هذه الطلبية بالفعل مسبقاً" };
     }
   }
+
+  const paidRaw = (orderData && Number(orderData.paidAmount) > 0) ? Number(orderData.paidAmount) : Number(amount);
+  const refundAmt = Math.round(Math.max(0, paidRaw || 0) * 100) / 100;
+  if (!refundAmt || isNaN(refundAmt)) {
+    return { ok: false, error: "مبلغ الاسترجاع غير صحيح" };
+  }
+
+  const metaCtx = {
+    txType: "order_refund",
+    orderNo: orderNo || orderData?.orderNo || "",
+    storeName: storeName || orderData?.storeName || "المطعم",
+    walletUid: (orderData && orderData.walletUid) || uid,
+    userPhone: (orderData && orderData.customerPhone) || "",
+    userName: (orderData && orderData.customerName) || ""
+  };
+
+  const wState = await resolveUserWalletState(metaCtx.walletUid, metaCtx);
+  const resolvedWalletUid = metaCtx.walletUid || wState.targetUid || uid;
+  const targetCandUids = (wState.candUids && wState.candUids.length) ? wState.candUids : [resolvedWalletUid];
+  const orderIdKey = String((orderData && (orderData.orderId || orderData._docId || orderData.id)) || "");
 
   const sb = getSupabaseClient();
-  if (!sb || typeof sb.rpc !== "function") {
-    return { ok: false, error: "خدمة المحفظة غير متصلة حالياً" };
-  }
-
-  let resolvedUid = uid;
-  try {
-    const wState = await resolveUserWalletState(uid, {});
-    if (wState && wState.targetUid) resolvedUid = wState.targetUid;
-  } catch (e) {}
-
-  if (!_userRefundOrderUnavailable) {
+  if (sb && typeof sb.rpc === "function" && !_userRefundOrderUnavailable) {
     try {
-      const { data: rpcRes, error: rpcErr } = await sb.rpc("user_refund_order", {
-        p_order_no: String(orderNo || ""),
-        p_order_uid: String(resolvedUid || uid || ""),
-        p_amount: amount,
-        p_store_name: String(storeName || "المطعم")
+      const { data: refRes, error: refErr } = await sb.rpc("user_refund_order", {
+        p_customer_uid: resolvedWalletUid,
+        p_amount: refundAmt,
+        p_order_id: orderIdKey,
+        p_order_no: String(metaCtx.orderNo || ""),
+        p_store_name: String(metaCtx.storeName || "المطعم")
       });
 
-      if (rpcErr) {
-        if (isRpcMissingError(rpcErr)) {
-          _userRefundOrderUnavailable = true;
-        } else {
-          callShowToast("❌ خطأ استرجاع: " + (rpcErr.message || "غير معروف"), "error", 6000);
-          return { ok: false, error: rpcErr.message || "تعذر تنفيذ الاسترجاع في الخادم" };
+      if (!refErr && refRes && refRes.ok) {
+        const finalBal = Number(refRes.balance);
+        const myCandUids = getCandUids(auth.currentUser?.uid);
+        if (auth.currentUser && targetCandUids.some(u => myCandUids.includes(u))) {
+          updateWalletUI(finalBal);
         }
-      } else if (rpcRes) {
-        if (rpcRes.ok) {
-          const finalBal = Number(rpcRes.balance || 0);
-          const myCandUids = getCandUids(auth.currentUser?.uid);
-          if (uid && (myCandUids.includes(uid) || myCandUids.includes(resolvedUid))) {
-            updateWalletUI(finalBal);
-          }
-          await markOrderAsRefunded(orderNo, orderData);
-          return { ok: true, balance: finalBal, oldBalance: rpcRes.oldBalance, txId: rpcRes.txId };
-        }
-        callShowToast("❌ رفض الاسترجاع: " + (rpcRes.error || "غير معروف"), "error", 6000);
-        return { ok: false, error: rpcRes.error || "فشل الاسترجاع" };
+        return { ok: true, balance: finalBal, oldBalance: refRes.oldBalance, txId: refRes.txId, walletUid: resolvedWalletUid };
       }
-    } catch (e) {
-      console.warn("refundOrderToWallet RPC notice:", e);
-      if (isRpcMissingError(e)) {
+
+      if (refErr && isRpcMissingError(refErr)) {
         _userRefundOrderUnavailable = true;
-      } else {
-        return { ok: false, error: e.message || "خطأ في الاتصال بخادم المحفظة" };
+      } else if (refErr && !isRpcMissingError(refErr)) {
+        return { ok: false, error: refErr.message || "تعذر إتمام الاسترجاع في الخادم" };
+      } else if (refRes && !refRes.ok) {
+        return { ok: false, error: refRes.error || "فشل استرجاع الرصيد" };
       }
+    } catch (rpcErr) {
+      console.warn("user_refund_order fallback notice:", rpcErr);
     }
   }
 
-  const reason = `استرجاع قيمة طلبية ملغاة رقم #${orderNo || "—"} (${storeName || "المطعم"})`;
-  const res = await creditUserWallet(resolvedUid || uid, amount, reason, {
-    txType: "order_refund",
-    orderNo,
-    storeName
-  });
-
-  if (res && res.ok) {
-    await markOrderAsRefunded(orderNo, orderData);
-    return res;
-  }
-
-  const errMsg = (res && res.error) || "فشل الاسترجاع";
-  if (errMsg.toLowerCase().includes("permission") || errMsg.toLowerCase().includes("denied") || errMsg.toLowerCase().includes("unauthorized")) {
-    return { ok: false, error: "الاسترجاع يحتاج صلاحيات الأدمن. اطلب من الإدارة الاسترجاع أو تواصل مع الدعم." };
-  }
-  return { ok: false, error: errMsg };
+  return creditUserWallet(
+    resolvedWalletUid,
+    refundAmt,
+    `استرجاع كامل قيمة طلبية ملغاة رقم #${metaCtx.orderNo || "—"} (${metaCtx.storeName || "المطعم"})`,
+    metaCtx
+  );
 }
 
 // 6. حماية الشحن من المحاولات العشوائية (Brute-Force Throttle)
@@ -670,7 +639,7 @@ export function updateWalletUI(balance) {
   if (cartBal) cartBal.textContent = "رصيدك: " + balText + " د.ل";
 }
 
-// 8. الاستماع المباشر الفوري للرصيد
+// 8. الاستماع المباشر الفوري للرصيد عبر Supabase + التصفية عند الخروج
 export function clearWalletSession() {
   if (_walletUnsub) {
     try { _walletUnsub(); } catch (e) {}
@@ -874,7 +843,6 @@ window.submitCardRecharge = async () => {
       statusBox.style.display = "block";
       statusBox.style.background = "#fef2f2";
       statusBox.style.color = "#991b1b";
-      statusBox.style.border = "1px solid #fecaca";
       statusBox.textContent = "حدث خطأ: " + e.message;
     }
   } finally {
@@ -965,7 +933,8 @@ window.closeMyWalletHistory = () => {
   const ov = document.getElementById("myWalletHistoryOverlay");
   if (ov) ov.classList.add("hidden");
 };
-// 13. لوحة الإدارة المالية للأدمن (الكروت + السجل + الإيداع)
+
+// 13. لوحة الإدارة المالية للأدمن
 window.openAdminWallet = () => {
   if (!hasAdminPrivilege()) {
     callShowToast("❌ غير مصرح لك", "error");
@@ -1319,6 +1288,7 @@ function renderAdminLedgerTable() {
   }).join("");
 }
 
+// فحص وإيداع يدوي لأي مستخدم
 window.onAdmDepPhoneInputChanged = () => {
   const rawQuery = (document.getElementById("admDepPhone")?.value || "").trim();
   if (!rawQuery) {
@@ -1547,380 +1517,108 @@ window.filterLedgerByStore = (storeId, storeName) => {
   }
   renderAdminLedgerTable();
 };
-// ============================================================
-// 🏪 مستحقات المطاعم + نظام الإغلاق والعقود والعمولة
-// ============================================================
 
 async function loadAdminStoresPayouts() {
   const box = document.getElementById("admStoresPayoutsList");
   if (!box) return;
-  box.innerHTML = `<div class="reportsEmpty">⏳ جاري حساب مبيعات ومستحقات المطاعم...</div>`;
+  box.innerHTML = `<div class="reportsEmpty">⏳ جاري حساب مبيعات ومستحقات المطاعم (أسبوعياً وشهرياً)...</div>`;
 
   try {
+    let orders = [];
     const sb = getSupabaseClient();
-    if (!sb) {
-      box.innerHTML = `<div class="reportsEmpty">خطأ: قاعدة البيانات غير متصلة</div>`;
-      return;
+    if (sb) {
+      const { data, error } = await sb
+        .from("feedback")
+        .select("*")
+        .eq("type", "restaurant_order")
+        .order("created_at", { ascending: false })
+        .limit(500);
+      if (!error && data) orders = data;
     }
 
-    // 1) جلب الإغلاقات السابقة
-    let settlements = [];
-    try {
-      const { data: sRes, error: sErr } = await sb.rpc("admin_list_settlements", {
-        p_store_id: null,
-        p_limit: 200
-      });
-      if (!sErr && sRes && sRes.ok && Array.isArray(sRes.rows)) {
-        settlements = sRes.rows;
-      }
-    } catch (e) { console.warn("list_settlements:", e); }
-
-    // 2) جلب الطلبات المؤهلة
-    let orders = [];
-    const { data: ordData, error: ordErr } = await sb
-      .from("feedback")
-      .select("*")
-      .eq("type", "restaurant_order")
-      .order("created_at", { ascending: false })
-      .limit(1000);
-    if (!ordErr && ordData) orders = ordData;
-
-    // 3) تجميع بيانات المطاعم
+    const now = Date.now();
+    const oneWeekAgo = now - (7 * 24 * 60 * 60 * 1000);
+    const oneMonthAgo = now - (30 * 24 * 60 * 60 * 1000);
     const storesMap = {};
 
     orders.forEach(r => {
       let ord = {};
       try { ord = JSON.parse(r.message || "{}"); } catch (e) {}
-      const st = String(ord.status || "").toLowerCase();
-      const isRefunded = !!ord.isRefunded;
-      if (isRefunded) return;
-      if (!["completed", "ready", "accepted"].includes(st)) return;
-
-      const sId = ord.storeId || "unknown";
-      if (!storesMap[sId]) {
-        storesMap[sId] = {
-          storeId: sId,
-          storeName: ord.storeName || "مطعم",
-          storePhone: ord.storePhone || "",
-          ordersAll: [],
-          ordersRemaining: [],
-          grossAll: 0,
-          grossRemaining: 0,
-          lastSettlement: null
-        };
-      }
-      const amt = Number(ord.totalPrice || 0);
-      const ordTime = Number(ord.createdAt || (r.created_at ? new Date(r.created_at).getTime() : Date.now()));
-
-      storesMap[sId].ordersAll.push({ amt, ordTime, orderNo: ord.orderNo });
-      storesMap[sId].grossAll += amt;
-    });
-
-    // ربط آخر إغلاق بكل مطعم
-    settlements.forEach(s => {
-      const sId = s.store_id;
-      if (!storesMap[sId]) {
-        storesMap[sId] = {
-          storeId: sId,
-          storeName: s.store_name || "مطعم",
-          storePhone: "",
-          ordersAll: [],
-          ordersRemaining: [],
-          grossAll: 0,
-          grossRemaining: 0,
-          lastSettlement: null
-        };
-      }
-      const cur = storesMap[sId];
-      if (!cur.lastSettlement || new Date(s.period_to) > new Date(cur.lastSettlement.period_to)) {
-        cur.lastSettlement = s;
-      }
-    });
-
-    // حساب المتبقي بعد آخر إغلاق
-    Object.values(storesMap).forEach(st => {
-      const lastTo = st.lastSettlement ? new Date(st.lastSettlement.period_to).getTime() : 0;
-      st.ordersRemaining = st.ordersAll.filter(o => o.ordTime > lastTo);
-      st.grossRemaining = st.ordersRemaining.reduce((sum, o) => sum + o.amt, 0);
-    });
-
-    // جلب نسب العمولة والعقود من جدول stores
-    const storeIds = Object.keys(storesMap);
-    if (storeIds.length > 0) {
-      try {
-        const { data: storesRows } = await sb
-          .from("stores")
-          .select("id,name,phone,commission_rate,contract_start_date,contract_end_date,contract_notes")
-          .in("id", storeIds);
-        if (Array.isArray(storesRows)) {
-          storesRows.forEach(sr => {
-            if (storesMap[sr.id]) {
-              storesMap[sr.id].storeName = sr.name || storesMap[sr.id].storeName;
-              storesMap[sr.id].storePhone = sr.phone || storesMap[sr.id].storePhone;
-              storesMap[sr.id].contractRate = sr.commission_rate != null ? Number(sr.commission_rate) : 5;
-              storesMap[sr.id].contractStart = sr.contract_start_date;
-              storesMap[sr.id].contractEnd = sr.contract_end_date;
-              storesMap[sr.id].contractNotes = sr.contract_notes;
-            }
-          });
+      if (ord.paymentMethod === "wallet" && ord.isPaid && ord.status !== "rejected") {
+        const sId = ord.storeId || "unknown";
+        if (!storesMap[sId]) {
+          storesMap[sId] = {
+            storeId: sId,
+            storeName: ord.storeName || "مطعم",
+            storePhone: ord.storePhone || "",
+            countAll: 0,
+            revenueAll: 0,
+            countWeek: 0,
+            revenueWeek: 0,
+            countMonth: 0,
+            revenueMonth: 0
+          };
         }
-      } catch (e) { console.warn("stores fetch:", e); }
-    }
+        const amt = Number(ord.totalPrice || 0);
+        const orderTime = Number(ord.createdAt || (r.created_at ? new Date(r.created_at).getTime() : now));
+        storesMap[sId].countAll += 1;
+        storesMap[sId].revenueAll += amt;
+        if (orderTime >= oneWeekAgo) {
+          storesMap[sId].countWeek += 1;
+          storesMap[sId].revenueWeek += amt;
+        }
+        if (orderTime >= oneMonthAgo) {
+          storesMap[sId].countMonth += 1;
+          storesMap[sId].revenueMonth += amt;
+        }
+      }
+    });
 
     const list = Object.values(storesMap);
-    _admStoresCache = list;
     populateLedgerStoreFilter(list);
 
     if (list.length === 0) {
-      box.innerHTML = `<div class="reportsEmpty">لا توجد طلبيات مطاعم مؤهلة حتى الآن</div>`;
+      box.innerHTML = `<div class="reportsEmpty">لا توجد طلبيات مطاعم مدفوعة بالمحفظة حتى الآن</div>`;
       return;
     }
 
-    box.innerHTML = list.map(st => {
-      const ls = st.lastSettlement;
-      const contractRate = st.contractRate != null ? st.contractRate : 5;
-      const contractInfo = (st.contractStart || st.contractEnd)
-        ? `<div style="font-size:10.5px;color:#0369a1;margin-top:3px">📅 العقد: ${st.contractStart || "—"} ← ${st.contractEnd || "مفتوح"}</div>`
-        : "";
-
-      const lastSettleHtml = ls
-        ? `<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:11.5px">
-             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-               <b style="color:var(--text)">📅 آخر إغلاق:</b>
-               <span style="font-weight:800;color:${ls.status === "paid" ? "#16a34a" : "#d97706"}">
-                 ${ls.status === "paid" ? "✅ مدفوع" : "⏳ مغلق (غير مدفوع)"}
-               </span>
-             </div>
-             <div style="color:var(--muted)">من: ${new Date(ls.period_from).toLocaleDateString("ar-LY")} — إلى: ${new Date(ls.period_to).toLocaleDateString("ar-LY")}</div>
-             <div style="margin-top:3px">الإجمالي: <b>${Number(ls.gross_amount).toFixed(2)} د.ل</b> — العمولة (${ls.commission_rate}%): <b>${Number(ls.commission_amount).toFixed(2)} د.ل</b> — الصافي: <b style="color:#15803d">${Number(ls.net_payout).toFixed(2)} د.ل</b></div>
-             ${ls.status !== "paid" ? `<button type="button" onclick="admConfirmMarkPaid(${ls.id})" style="margin-top:6px;width:100%;padding:6px;border-radius:8px;border:none;background:#16a34a;color:#fff;font-weight:800;font-size:11.5px;cursor:pointer">✅ تأكيد الدفع للمطعم</button>` : `<div style="color:#16a34a;font-size:10.5px;margin-top:3px">تاريخ الدفع: ${ls.paid_at ? new Date(ls.paid_at).toLocaleDateString("ar-LY") : ""}</div>`}
-           </div>`
-        : `<div style="font-size:11px;color:var(--muted);margin-top:8px">لا يوجد إغلاق سابق لهذا المطعم</div>`;
-
-      return `
-      <div style="background:var(--card);border:1.5px solid var(--border);border-radius:12px;padding:12px;margin-bottom:10px">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
+    box.innerHTML = list.map(st => `
+      <div style="background:var(--card);border:1.5px solid var(--border);border-radius:12px;padding:12px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px">
           <div>
             <div style="font-weight:900;font-size:15px;color:var(--text)">🍽️ ${callEscapeHtml(st.storeName)}</div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:2px">
               ${st.storePhone ? `📞 <a href="tel:${callFormatCallPhone(st.storePhone)}" style="color:#0284c7;text-decoration:none;font-weight:700">${callEscapeHtml(st.storePhone)}</a> — ` : ""}
-              نسبة العقد: <b>${contractRate}%</b> | إجمالي الطلبات: <b>${st.ordersAll.length}</b>
+              إجمالي الطلبات المدفوعة بالمحفظة: <b>${st.countAll}</b> طلب
             </div>
-            ${contractInfo}
           </div>
-          <div style="display:flex;flex-direction:column;gap:5px">
-            <button type="button" onclick="admOpenCloseModal('${callEscapeHtml(st.storeId)}')" style="padding:6px 10px;font-size:11.5px;font-weight:800;border:none;border-radius:8px;background:#dc2626;color:#fff;cursor:pointer;white-space:nowrap">🔒 إغلاق الحساب</button>
-            <button type="button" onclick="admViewSettlementHistory('${callEscapeHtml(st.storeId)}')" style="padding:6px 10px;font-size:11px;font-weight:700;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);cursor:pointer">📜 السجل</button>
+          <button type="button" class="btnGhost" onclick="filterLedgerByStore('${callEscapeHtml(st.storeId)}', '${callEscapeHtml(st.storeName)}')" style="padding:6px 12px;font-size:11.5px;font-weight:800;border:1.5px solid var(--teal);color:var(--teal-dark);background:var(--teal-light);border-radius:8px;cursor:pointer">
+            📜 كشف الحساب
+          </button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
+          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px;text-align:center">
+            <div style="font-size:10.5px;color:#166534;font-weight:700">مبيعات هذا الأسبوع</div>
+            <div style="font-size:14px;font-weight:900;color:#15803d;margin-top:2px">${st.revenueWeek.toFixed(2)} د.ل</div>
+            <div style="font-size:10px;color:#15803d">(${st.countWeek} طلب)</div>
+          </div>
+          <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px;text-align:center">
+            <div style="font-size:10.5px;color:#1e40af;font-weight:700">مبيعات هذا الشهر</div>
+            <div style="font-size:14px;font-weight:900;color:#1d4ed8;margin-top:2px">${st.revenueMonth.toFixed(2)} د.ل</div>
+            <div style="font-size:10px;color:#1d4ed8">(${st.countMonth} طلب)</div>
+          </div>
+          <div style="background:#faf5ff;border:1px solid #e9d5ff;border-radius:8px;padding:8px;text-align:center">
+            <div style="font-size:10.5px;color:#6b21a8;font-weight:700">الإجمالي الكلي</div>
+            <div style="font-size:14px;font-weight:900;color:#7e22ce;margin-top:2px">${st.revenueAll.toFixed(2)} د.ل</div>
+            <div style="font-size:10px;color:#7e22ce">(${st.countAll} طلب)</div>
           </div>
         </div>
-
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
-          <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px;text-align:center">
-            <div style="font-size:11px;color:#991b1b;font-weight:800">💰 المتبقي منذ آخر إغلاق</div>
-            <div style="font-size:17px;font-weight:900;color:#dc2626;margin-top:3px">${st.grossRemaining.toFixed(2)} د.ل</div>
-            <div style="font-size:10.5px;color:#b91c1c">(${st.ordersRemaining.length} طلب جديد)</div>
-          </div>
-          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;text-align:center">
-            <div style="font-size:11px;color:#166534;font-weight:800">📊 الإجمالي الكلي</div>
-            <div style="font-size:17px;font-weight:900;color:#15803d;margin-top:3px">${st.grossAll.toFixed(2)} د.ل</div>
-            <div style="font-size:10.5px;color:#166534">(${st.ordersAll.length} طلب)</div>
-          </div>
-        </div>
-
-        ${lastSettleHtml}
-      </div>`;
-    }).join("");
-  } catch (e) {
-    console.error("loadAdminStoresPayouts error:", e);
-    box.innerHTML = `<div class="reportsEmpty">خطأ: ${e.message}</div>`;
-  }
-}
-
-// فتح نافذة إغلاق حساب المطعم
-window.admOpenCloseModal = async (storeId) => {
-  const st = _admStoresCache.find(x => x.storeId === storeId);
-  if (!st) {
-    callShowToast("⚠️ المطعم غير موجود في القائمة", "warn");
-    return;
-  }
-
-  const ov = document.getElementById("storeCloseAccountOverlay");
-  if (!ov) return;
-
-  document.getElementById("scaStoreId").value = storeId;
-  document.getElementById("scaStoreName").textContent = st.storeName;
-  document.getElementById("scaContractRate").textContent = (st.contractRate != null ? st.contractRate : 5) + "%";
-  document.getElementById("scaRemainingCount").textContent = st.ordersRemaining.length;
-  document.getElementById("scaRemainingGross").textContent = st.grossRemaining.toFixed(2) + " د.ل";
-  document.getElementById("scaLastOrderNo").textContent = st.ordersRemaining.length > 0
-    ? (st.ordersRemaining[st.ordersRemaining.length - 1].orderNo || "—")
-    : "—";
-  document.getElementById("scaPeriodType").value = "manual";
-  document.getElementById("scaRateInput").value = (st.contractRate != null ? st.contractRate : 5);
-  document.getElementById("scaNoteInput").value = "";
-  const lastOrdInp = document.getElementById("scaLastOrderInput");
-  if (lastOrdInp) lastOrdInp.value = "";
-  document.getElementById("scaPreviewBox").style.display = "none";
-
-  ov.classList.remove("hidden");
-  window.admRecalcClosePreview();
-};
-
-window.admRecalcClosePreview = () => {
-  const stId = document.getElementById("scaStoreId").value;
-  const st = _admStoresCache.find(x => x.storeId === stId);
-  if (!st) return;
-  const gross = st.grossRemaining;
-  const rate = parseFloat(document.getElementById("scaRateInput").value) || 0;
-  const comm = Math.round(gross * rate * 100) / 10000;
-  const net = Math.round((gross - comm) * 100) / 100;
-
-  const box = document.getElementById("scaPreviewBox");
-  box.style.display = "block";
-  box.innerHTML = `
-    <div style="display:flex;justify-content:space-between"><span>إجمالي المبيعات:</span><b>${gross.toFixed(2)} د.ل</b></div>
-    <div style="display:flex;justify-content:space-between"><span>العمولة (${rate}%):</span><b style="color:#dc2626">-${comm.toFixed(2)} د.ل</b></div>
-    <div style="display:flex;justify-content:space-between;border-top:1px dashed var(--border);padding-top:4px;margin-top:4px"><span style="font-weight:800">الصافي للمطعم:</span><b style="color:#16a34a;font-size:15px">${net.toFixed(2)} د.ل</b></div>
-  `;
-};
-
-window.closeStoreCloseModal = () => {
-  const ov = document.getElementById("storeCloseAccountOverlay");
-  if (ov) ov.classList.add("hidden");
-};
-
-window.admConfirmCloseAccount = async () => {
-  if (!hasAdminPrivilege()) {
-    callShowToast("❌ غير مصرح لك", "error");
-    return;
-  }
-
-  const storeId = document.getElementById("scaStoreId").value;
-  const periodType = document.getElementById("scaPeriodType").value || "manual";
-  const rate = parseFloat(document.getElementById("scaRateInput").value);
-  const note = (document.getElementById("scaNoteInput").value || "").trim();
-  const lastOrderOpt = (document.getElementById("scaLastOrderInput")?.value || "").trim();
-
-  if (isNaN(rate) || rate < 0 || rate > 100) {
-    callShowToast("⚠️ نسبة العمولة يجب أن تكون بين 0 و 100", "warn");
-    return;
-  }
-
-  if (!confirm(`هل أنت متأكد من إغلاق حساب المطعم بنسبة عمولة ${rate}%؟`)) return;
-
-  const btn = document.getElementById("scaConfirmBtn");
-  if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري تنفيذ الإغلاق..."; }
-
-  try {
-    const sb = getSupabaseClient();
-    const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_close_store_account", {
-      p_store_id: storeId,
-      p_period_type: periodType,
-      p_last_order_no: lastOrderOpt || null,
-      p_commission_rate: rate,
-      p_note: note
-    });
-
-    if (rpcErr) {
-      callShowToast("❌ خطأ: " + rpcErr.message, "error");
-      return;
-    }
-    if (!rpcRes || !rpcRes.ok) {
-      callShowToast("❌ " + ((rpcRes && rpcRes.error) || "فشل الإغلاق"), "error");
-      return;
-    }
-
-    callShowToast(`✅ تم الإغلاق بنجاح! الصافي: ${Number(rpcRes.net).toFixed(2)} د.ل`, "success", 4000);
-    window.closeStoreCloseModal();
-    await loadAdminStoresPayouts();
-    if (_admWalActiveTab === "ledger") loadAdminLedger();
-  } catch (e) {
-    callShowToast("خطأ: " + e.message, "error");
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "🔒 تأكيد الإغلاق"; }
-  }
-};
-
-// تأكيد دفع الإغلاق
-window.admConfirmMarkPaid = async (settlementId) => {
-  if (!hasAdminPrivilege()) {
-    callShowToast("❌ غير مصرح لك", "error");
-    return;
-  }
-  if (!confirm("هل أنت متأكد من تأكيد دفع هذا الإغلاق للمطعم؟ سيتم إضافة العمولة لمحفظة المنصة.")) return;
-
-  try {
-    const sb = getSupabaseClient();
-    const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_mark_settlement_paid", {
-      p_settlement_id: settlementId,
-      p_note: ""
-    });
-
-    if (rpcErr) {
-      callShowToast("❌ خطأ: " + rpcErr.message, "error");
-      return;
-    }
-    if (!rpcRes || !rpcRes.ok) {
-      callShowToast("❌ " + ((rpcRes && rpcRes.error) || "فشل"), "error");
-      return;
-    }
-
-    callShowToast(`✅ تم تأكيد الدفع! عمولة أُضيفت لمحفظة المنصة: ${Number(rpcRes.commission_added).toFixed(2)} د.ل`, "success", 4000);
-    await loadAdminStoresPayouts();
-  } catch (e) {
-    callShowToast("خطأ: " + e.message, "error");
-  }
-};
-
-// عرض سجل الإغلاقات لمطعم
-window.admViewSettlementHistory = async (storeId) => {
-  const ov = document.getElementById("storeSettlementsHistoryOverlay");
-  const box = document.getElementById("sshListBox");
-  if (!ov || !box) return;
-
-  const st = _admStoresCache.find(x => x.storeId === storeId);
-  document.getElementById("sshTitle").textContent = `📜 سجل الإغلاقات — ${st ? st.storeName : storeId}`;
-  box.innerHTML = `<div class="reportsEmpty">⏳ جاري التحميل...</div>`;
-  ov.classList.remove("hidden");
-
-  try {
-    const sb = getSupabaseClient();
-    const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_list_settlements", {
-      p_store_id: storeId,
-      p_limit: 100
-    });
-
-    if (rpcErr || !rpcRes || !rpcRes.ok) {
-      box.innerHTML = `<div class="reportsEmpty">خطأ في التحميل</div>`;
-      return;
-    }
-    const rows = rpcRes.rows || [];
-    if (rows.length === 0) {
-      box.innerHTML = `<div class="reportsEmpty">لا توجد إغلاقات سابقة لهذا المطعم</div>`;
-      return;
-    }
-
-    box.innerHTML = rows.map(s => `
-      <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
-          <b style="font-size:13px">إغلاق #${s.id} — ${s.period_type === 'weekly' ? 'أسبوعي' : s.period_type === 'monthly' ? 'شهري' : 'يدوي'}</b>
-          <span style="font-size:11px;font-weight:800;color:${s.status === 'paid' ? '#16a34a' : '#d97706'}">${s.status === 'paid' ? '✅ مدفوع' : '⏳ غير مدفوع'}</span>
-        </div>
-        <div style="font-size:11.5px;color:var(--muted)">من ${new Date(s.period_from).toLocaleString('ar-LY')} إلى ${new Date(s.period_to).toLocaleString('ar-LY')}</div>
-        <div style="font-size:12px;margin-top:4px">الطلبات: <b>${s.orders_count}</b> | الإجمالي: <b>${Number(s.gross_amount).toFixed(2)} د.ل</b> | العمولة (${s.commission_rate}%): <b>${Number(s.commission_amount).toFixed(2)} د.ل</b> | الصافي: <b style="color:#15803d">${Number(s.net_payout).toFixed(2)} د.ل</b></div>
-        ${s.last_order_no ? `<div style="font-size:11px;color:var(--muted);margin-top:3px">آخر طلبية: #${callEscapeHtml(s.last_order_no)}</div>` : ''}
-        ${s.status !== 'paid' ? `<button type="button" onclick="admConfirmMarkPaid(${s.id})" style="margin-top:6px;padding:5px 10px;border-radius:6px;border:none;background:#16a34a;color:#fff;font-weight:800;font-size:11px;cursor:pointer">✅ تأكيد الدفع</button>` : ''}
       </div>
     `).join("");
   } catch (e) {
     box.innerHTML = `<div class="reportsEmpty">خطأ: ${e.message}</div>`;
   }
-};
-
-window.closeStoreSettlementsHistory = () => {
-  const ov = document.getElementById("storeSettlementsHistoryOverlay");
-  if (ov) ov.classList.add("hidden");
-};
+}
 
 // 14. دوال التحكم بالدفع من السلة
 window.toggleRestPaymentMethod = () => {
@@ -1986,7 +1684,8 @@ export async function updateCartWalletBalance() {
   }
 }
 
-// 15. تحويل رصيد آمن وذري بين المستخدمين (P2P Wallet Transfer)
+
+// 5. تحويل رصيد آمن وذري بين المستخدمين (P2P Wallet Transfer)
 export async function transferWalletBalance(senderUid, recipientUid, amount, note = "", meta = {}) {
   if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
   amount = Math.max(0, Number(amount) || 0);
@@ -2035,7 +1734,6 @@ export async function transferWalletBalance(senderUid, recipientUid, amount, not
   }
 }
 
-// 16. التصديرات النهائية
 window.transferWalletBalance = transferWalletBalance;
 window.resolveUserWalletState = resolveUserWalletState;
 window.getUserWallet = getUserWallet;
@@ -2044,12 +1742,3 @@ window.updateWalletUI = updateWalletUI;
 window.setupUserWalletListener = setupUserWalletListener;
 window.loadAdminStoresPayouts = loadAdminStoresPayouts;
 window.updateCartWalletBalance = updateCartWalletBalance;
-
-export {
-  creditUserWallet,
-  debitUserWallet,
-  refundOrderToWallet,
-  transferWalletBalance,
-  recordWalletTx,
-  clearWalletSession
-};
