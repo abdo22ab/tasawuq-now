@@ -30,6 +30,7 @@ let _admAllCards = [];
 let _admAllLedger = [];
 let _admCardsFilter = "all";
 let _admDepTargetUser = null;
+let _admStoresCache = [];
 
 let _bridge = {};
 
@@ -238,7 +239,6 @@ export async function resolveUserWalletState(uid, meta = {}) {
     } catch (e) {}
   }
 
-  // ✅ توحيد الـ UID: إضافة المعرّف الأساسي canonicalUid وقائمة المرشحين لضمان قراءة المحفظة الموحدة
   const canonicalFallbackUid = primaryUid || getCanonWalletUid(uid, auth.currentUser?.uid === uid ? auth.currentUser : null, effectiveProf) || uid;
   if (canonicalFallbackUid && !candSet.has(canonicalFallbackUid)) candSet.add(canonicalFallbackUid);
   if (primaryUid && !candSet.has(primaryUid)) candSet.add(primaryUid);
@@ -399,7 +399,8 @@ function isRpcMissingError(err) {
   const msg = String(err.message || "").toLowerCase();
   return code === "PGRST202" || err.status === 404 || msg.includes("could not find the function") || msg.includes("schema cache");
 }
-// 4. خصم رصيد من المحفظة (Debit) - ذري ومحمي ضد إنشاء أرصدة صفرية
+
+// 4. خصم رصيد من المحفظة (Debit) - ذري ومحمي
 export async function debitUserWallet(uid, amount, reason, meta = {}) {
   if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
   amount = Math.max(0, Number(amount) || 0);
@@ -459,7 +460,6 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
       return { ok: false, error: "نوع عملية الخصم غير مصرح به" };
     }
 
-    // استدعاء admin_deposit_wallet بعد التحقق القطعي من وجود الرصيد في نفس targetUid
     const debitNote = reason || meta.adminNote || (meta.txType === "order_payment" ? `دفع قيمة طلبية مطعم (${meta.storeName || "المطعم"})` : "خصم يدوي من الإدارة");
     const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_deposit_wallet", {
       p_admin_uid: getActiveAdminRpcUid(),
@@ -489,7 +489,7 @@ export async function debitUserWallet(uid, amount, reason, meta = {}) {
   }
 }
 
-// 5. تعليم الطلبية كمسترجَعة (يمنع الاسترجاع المزدوج) - لا يُفشل العملية الأساسية
+// 5. تعليم الطلبية كمسترجَعة (يمنع الاسترجاع المزدوج)
 async function markOrderAsRefunded(orderNo, orderData = null) {
   if (!orderNo) return;
   try {
@@ -522,12 +522,6 @@ async function markOrderAsRefunded(orderNo, orderData = null) {
 }
 
 // 5.b استرجاع قيمة طلبية ملغاة (Refund)
-// القواعد:
-//   ✅ مطعم اعتذر / رفض الطلب → استرجاع كامل
-//   ✅ الزبون ألغى قبل موافقة المطعم → استرجاع كامل
-//   ❌ الطلبية "جاهزة" (ready) → لا استرجاع
-//   ❌ الطلبية "مكتملة" (completed) → لا استرجاع
-//   ❌ مسترجَعة مسبقاً (isRefunded) → لا استرجاع
 export async function refundOrderToWallet(uid, amount, orderNo, storeName, orderData = null) {
   if (!auth.currentUser) return { ok: false, error: "يجب تسجيل الدخول أولاً" };
 
@@ -554,14 +548,12 @@ export async function refundOrderToWallet(uid, amount, orderNo, storeName, order
     return { ok: false, error: "خدمة المحفظة غير متصلة حالياً" };
   }
 
-  // ✅ توحيد UID إلى المعرّف الأساسي قبل الاسترجاع لضمان وصول المبلغ للمحفظة الصحيحة
   let resolvedUid = uid;
   try {
     const wState = await resolveUserWalletState(uid, {});
     if (wState && wState.targetUid) resolvedUid = wState.targetUid;
   } catch (e) {}
 
-  // 🎯 المحاولة 1: RPC مخصص للاسترجاع يسمح للزبون والمطعم والأدمن
   if (!_userRefundOrderUnavailable) {
     try {
       const { data: rpcRes, error: rpcErr } = await sb.rpc("user_refund_order", {
@@ -601,7 +593,6 @@ export async function refundOrderToWallet(uid, amount, orderNo, storeName, order
     }
   }
 
-  // 🎯 المحاولة 2 (Fallback): المسار القديم عبر creditUserWallet (يعمل فقط مع الأدمن)
   const reason = `استرجاع قيمة طلبية ملغاة رقم #${orderNo || "—"} (${storeName || "المطعم"})`;
   const res = await creditUserWallet(resolvedUid || uid, amount, reason, {
     txType: "order_refund",
@@ -679,7 +670,7 @@ export function updateWalletUI(balance) {
   if (cartBal) cartBal.textContent = "رصيدك: " + balText + " د.ل";
 }
 
-// 8. الاستماع المباشر الفوري للرصيد عبر Supabase + التصفية عند الخروج
+// 8. الاستماع المباشر الفوري للرصيد
 export function clearWalletSession() {
   if (_walletUnsub) {
     try { _walletUnsub(); } catch (e) {}
@@ -974,7 +965,7 @@ window.closeMyWalletHistory = () => {
   const ov = document.getElementById("myWalletHistoryOverlay");
   if (ov) ov.classList.add("hidden");
 };
-// 13. لوحة الإدارة المالية للأدمن
+// 13. لوحة الإدارة المالية للأدمن (الكروت + السجل + الإيداع)
 window.openAdminWallet = () => {
   if (!hasAdminPrivilege()) {
     callShowToast("❌ غير مصرح لك", "error");
@@ -1328,7 +1319,6 @@ function renderAdminLedgerTable() {
   }).join("");
 }
 
-// فحص وإيداع يدوي لأي مستخدم
 window.onAdmDepPhoneInputChanged = () => {
   const rawQuery = (document.getElementById("admDepPhone")?.value || "").trim();
   if (!rawQuery) {
@@ -1557,108 +1547,380 @@ window.filterLedgerByStore = (storeId, storeName) => {
   }
   renderAdminLedgerTable();
 };
+// ============================================================
+// 🏪 مستحقات المطاعم + نظام الإغلاق والعقود والعمولة
+// ============================================================
 
 async function loadAdminStoresPayouts() {
   const box = document.getElementById("admStoresPayoutsList");
   if (!box) return;
-  box.innerHTML = `<div class="reportsEmpty">⏳ جاري حساب مبيعات ومستحقات المطاعم (أسبوعياً وشهرياً)...</div>`;
+  box.innerHTML = `<div class="reportsEmpty">⏳ جاري حساب مبيعات ومستحقات المطاعم...</div>`;
 
   try {
-    let orders = [];
     const sb = getSupabaseClient();
-    if (sb) {
-      const { data, error } = await sb
-        .from("feedback")
-        .select("*")
-        .eq("type", "restaurant_order")
-        .order("created_at", { ascending: false })
-        .limit(500);
-      if (!error && data) orders = data;
+    if (!sb) {
+      box.innerHTML = `<div class="reportsEmpty">خطأ: قاعدة البيانات غير متصلة</div>`;
+      return;
     }
 
-    const now = Date.now();
-    const oneWeekAgo = now - (7 * 24 * 60 * 60 * 1000);
-    const oneMonthAgo = now - (30 * 24 * 60 * 60 * 1000);
+    // 1) جلب الإغلاقات السابقة
+    let settlements = [];
+    try {
+      const { data: sRes, error: sErr } = await sb.rpc("admin_list_settlements", {
+        p_store_id: null,
+        p_limit: 200
+      });
+      if (!sErr && sRes && sRes.ok && Array.isArray(sRes.rows)) {
+        settlements = sRes.rows;
+      }
+    } catch (e) { console.warn("list_settlements:", e); }
+
+    // 2) جلب الطلبات المؤهلة
+    let orders = [];
+    const { data: ordData, error: ordErr } = await sb
+      .from("feedback")
+      .select("*")
+      .eq("type", "restaurant_order")
+      .order("created_at", { ascending: false })
+      .limit(1000);
+    if (!ordErr && ordData) orders = ordData;
+
+    // 3) تجميع بيانات المطاعم
     const storesMap = {};
 
     orders.forEach(r => {
       let ord = {};
       try { ord = JSON.parse(r.message || "{}"); } catch (e) {}
-      if (ord.paymentMethod === "wallet" && ord.isPaid && ord.status !== "rejected" && !ord.isRefunded) {
-        const sId = ord.storeId || "unknown";
-        if (!storesMap[sId]) {
-          storesMap[sId] = {
-            storeId: sId,
-            storeName: ord.storeName || "مطعم",
-            storePhone: ord.storePhone || "",
-            countAll: 0,
-            revenueAll: 0,
-            countWeek: 0,
-            revenueWeek: 0,
-            countMonth: 0,
-            revenueMonth: 0
-          };
-        }
-        const amt = Number(ord.totalPrice || 0);
-        const orderTime = Number(ord.createdAt || (r.created_at ? new Date(r.created_at).getTime() : now));
-        storesMap[sId].countAll += 1;
-        storesMap[sId].revenueAll += amt;
-        if (orderTime >= oneWeekAgo) {
-          storesMap[sId].countWeek += 1;
-          storesMap[sId].revenueWeek += amt;
-        }
-        if (orderTime >= oneMonthAgo) {
-          storesMap[sId].countMonth += 1;
-          storesMap[sId].revenueMonth += amt;
-        }
+      const st = String(ord.status || "").toLowerCase();
+      const isRefunded = !!ord.isRefunded;
+      if (isRefunded) return;
+      if (!["completed", "ready", "accepted"].includes(st)) return;
+
+      const sId = ord.storeId || "unknown";
+      if (!storesMap[sId]) {
+        storesMap[sId] = {
+          storeId: sId,
+          storeName: ord.storeName || "مطعم",
+          storePhone: ord.storePhone || "",
+          ordersAll: [],
+          ordersRemaining: [],
+          grossAll: 0,
+          grossRemaining: 0,
+          lastSettlement: null
+        };
+      }
+      const amt = Number(ord.totalPrice || 0);
+      const ordTime = Number(ord.createdAt || (r.created_at ? new Date(r.created_at).getTime() : Date.now()));
+
+      storesMap[sId].ordersAll.push({ amt, ordTime, orderNo: ord.orderNo });
+      storesMap[sId].grossAll += amt;
+    });
+
+    // ربط آخر إغلاق بكل مطعم
+    settlements.forEach(s => {
+      const sId = s.store_id;
+      if (!storesMap[sId]) {
+        storesMap[sId] = {
+          storeId: sId,
+          storeName: s.store_name || "مطعم",
+          storePhone: "",
+          ordersAll: [],
+          ordersRemaining: [],
+          grossAll: 0,
+          grossRemaining: 0,
+          lastSettlement: null
+        };
+      }
+      const cur = storesMap[sId];
+      if (!cur.lastSettlement || new Date(s.period_to) > new Date(cur.lastSettlement.period_to)) {
+        cur.lastSettlement = s;
       }
     });
 
+    // حساب المتبقي بعد آخر إغلاق
+    Object.values(storesMap).forEach(st => {
+      const lastTo = st.lastSettlement ? new Date(st.lastSettlement.period_to).getTime() : 0;
+      st.ordersRemaining = st.ordersAll.filter(o => o.ordTime > lastTo);
+      st.grossRemaining = st.ordersRemaining.reduce((sum, o) => sum + o.amt, 0);
+    });
+
+    // جلب نسب العمولة والعقود من جدول stores
+    const storeIds = Object.keys(storesMap);
+    if (storeIds.length > 0) {
+      try {
+        const { data: storesRows } = await sb
+          .from("stores")
+          .select("id,name,phone,commission_rate,contract_start_date,contract_end_date,contract_notes")
+          .in("id", storeIds);
+        if (Array.isArray(storesRows)) {
+          storesRows.forEach(sr => {
+            if (storesMap[sr.id]) {
+              storesMap[sr.id].storeName = sr.name || storesMap[sr.id].storeName;
+              storesMap[sr.id].storePhone = sr.phone || storesMap[sr.id].storePhone;
+              storesMap[sr.id].contractRate = sr.commission_rate != null ? Number(sr.commission_rate) : 5;
+              storesMap[sr.id].contractStart = sr.contract_start_date;
+              storesMap[sr.id].contractEnd = sr.contract_end_date;
+              storesMap[sr.id].contractNotes = sr.contract_notes;
+            }
+          });
+        }
+      } catch (e) { console.warn("stores fetch:", e); }
+    }
+
     const list = Object.values(storesMap);
+    _admStoresCache = list;
     populateLedgerStoreFilter(list);
 
     if (list.length === 0) {
-      box.innerHTML = `<div class="reportsEmpty">لا توجد طلبيات مطاعم مدفوعة بالمحفظة حتى الآن</div>`;
+      box.innerHTML = `<div class="reportsEmpty">لا توجد طلبيات مطاعم مؤهلة حتى الآن</div>`;
       return;
     }
 
-    box.innerHTML = list.map(st => `
-      <div style="background:var(--card);border:1.5px solid var(--border);border-radius:12px;padding:12px">
-        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:10px">
+    box.innerHTML = list.map(st => {
+      const ls = st.lastSettlement;
+      const contractRate = st.contractRate != null ? st.contractRate : 5;
+      const contractInfo = (st.contractStart || st.contractEnd)
+        ? `<div style="font-size:10.5px;color:#0369a1;margin-top:3px">📅 العقد: ${st.contractStart || "—"} ← ${st.contractEnd || "مفتوح"}</div>`
+        : "";
+
+      const lastSettleHtml = ls
+        ? `<div style="background:#f8fafc;border:1px solid var(--border);border-radius:8px;padding:8px 10px;margin-top:8px;font-size:11.5px">
+             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+               <b style="color:var(--text)">📅 آخر إغلاق:</b>
+               <span style="font-weight:800;color:${ls.status === "paid" ? "#16a34a" : "#d97706"}">
+                 ${ls.status === "paid" ? "✅ مدفوع" : "⏳ مغلق (غير مدفوع)"}
+               </span>
+             </div>
+             <div style="color:var(--muted)">من: ${new Date(ls.period_from).toLocaleDateString("ar-LY")} — إلى: ${new Date(ls.period_to).toLocaleDateString("ar-LY")}</div>
+             <div style="margin-top:3px">الإجمالي: <b>${Number(ls.gross_amount).toFixed(2)} د.ل</b> — العمولة (${ls.commission_rate}%): <b>${Number(ls.commission_amount).toFixed(2)} د.ل</b> — الصافي: <b style="color:#15803d">${Number(ls.net_payout).toFixed(2)} د.ل</b></div>
+             ${ls.status !== "paid" ? `<button type="button" onclick="admConfirmMarkPaid(${ls.id})" style="margin-top:6px;width:100%;padding:6px;border-radius:8px;border:none;background:#16a34a;color:#fff;font-weight:800;font-size:11.5px;cursor:pointer">✅ تأكيد الدفع للمطعم</button>` : `<div style="color:#16a34a;font-size:10.5px;margin-top:3px">تاريخ الدفع: ${ls.paid_at ? new Date(ls.paid_at).toLocaleDateString("ar-LY") : ""}</div>`}
+           </div>`
+        : `<div style="font-size:11px;color:var(--muted);margin-top:8px">لا يوجد إغلاق سابق لهذا المطعم</div>`;
+
+      return `
+      <div style="background:var(--card);border:1.5px solid var(--border);border-radius:12px;padding:12px;margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;align-items:flex-start;margin-bottom:8px">
           <div>
             <div style="font-weight:900;font-size:15px;color:var(--text)">🍽️ ${callEscapeHtml(st.storeName)}</div>
             <div style="font-size:11.5px;color:var(--muted);margin-top:2px">
               ${st.storePhone ? `📞 <a href="tel:${callFormatCallPhone(st.storePhone)}" style="color:#0284c7;text-decoration:none;font-weight:700">${callEscapeHtml(st.storePhone)}</a> — ` : ""}
-              إجمالي الطلبات المدفوعة بالمحفظة: <b>${st.countAll}</b> طلب
+              نسبة العقد: <b>${contractRate}%</b> | إجمالي الطلبات: <b>${st.ordersAll.length}</b>
             </div>
+            ${contractInfo}
           </div>
-          <button type="button" class="btnGhost" onclick="filterLedgerByStore('${callEscapeHtml(st.storeId)}', '${callEscapeHtml(st.storeName)}')" style="padding:6px 12px;font-size:11.5px;font-weight:800;border:1.5px solid var(--teal);color:var(--teal-dark);background:var(--teal-light);border-radius:8px;cursor:pointer">
-            📜 كشف الحساب
-          </button>
-        </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px">
-          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:8px;text-align:center">
-            <div style="font-size:10.5px;color:#166534;font-weight:700">مبيعات هذا الأسبوع</div>
-            <div style="font-size:14px;font-weight:900;color:#15803d;margin-top:2px">${st.revenueWeek.toFixed(2)} د.ل</div>
-            <div style="font-size:10px;color:#15803d">(${st.countWeek} طلب)</div>
-          </div>
-          <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:8px;padding:8px;text-align:center">
-            <div style="font-size:10.5px;color:#1e40af;font-weight:700">مبيعات هذا الشهر</div>
-            <div style="font-size:14px;font-weight:900;color:#1d4ed8;margin-top:2px">${st.revenueMonth.toFixed(2)} د.ل</div>
-            <div style="font-size:10px;color:#1d4ed8">(${st.countMonth} طلب)</div>
-          </div>
-          <div style="background:#faf5ff;border:1px solid #e9d5ff;border-radius:8px;padding:8px;text-align:center">
-            <div style="font-size:10.5px;color:#6b21a8;font-weight:700">الإجمالي الكلي</div>
-            <div style="font-size:14px;font-weight:900;color:#7e22ce;margin-top:2px">${st.revenueAll.toFixed(2)} د.ل</div>
-            <div style="font-size:10px;color:#7e22ce">(${st.countAll} طلب)</div>
+          <div style="display:flex;flex-direction:column;gap:5px">
+            <button type="button" onclick="admOpenCloseModal('${callEscapeHtml(st.storeId)}')" style="padding:6px 10px;font-size:11.5px;font-weight:800;border:none;border-radius:8px;background:#dc2626;color:#fff;cursor:pointer;white-space:nowrap">🔒 إغلاق الحساب</button>
+            <button type="button" onclick="admViewSettlementHistory('${callEscapeHtml(st.storeId)}')" style="padding:6px 10px;font-size:11px;font-weight:700;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);cursor:pointer">📜 السجل</button>
           </div>
         </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+          <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px;text-align:center">
+            <div style="font-size:11px;color:#991b1b;font-weight:800">💰 المتبقي منذ آخر إغلاق</div>
+            <div style="font-size:17px;font-weight:900;color:#dc2626;margin-top:3px">${st.grossRemaining.toFixed(2)} د.ل</div>
+            <div style="font-size:10.5px;color:#b91c1c">(${st.ordersRemaining.length} طلب جديد)</div>
+          </div>
+          <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:10px;text-align:center">
+            <div style="font-size:11px;color:#166534;font-weight:800">📊 الإجمالي الكلي</div>
+            <div style="font-size:17px;font-weight:900;color:#15803d;margin-top:3px">${st.grossAll.toFixed(2)} د.ل</div>
+            <div style="font-size:10.5px;color:#166534">(${st.ordersAll.length} طلب)</div>
+          </div>
+        </div>
+
+        ${lastSettleHtml}
+      </div>`;
+    }).join("");
+  } catch (e) {
+    console.error("loadAdminStoresPayouts error:", e);
+    box.innerHTML = `<div class="reportsEmpty">خطأ: ${e.message}</div>`;
+  }
+}
+
+// فتح نافذة إغلاق حساب المطعم
+window.admOpenCloseModal = async (storeId) => {
+  const st = _admStoresCache.find(x => x.storeId === storeId);
+  if (!st) {
+    callShowToast("⚠️ المطعم غير موجود في القائمة", "warn");
+    return;
+  }
+
+  const ov = document.getElementById("storeCloseAccountOverlay");
+  if (!ov) return;
+
+  document.getElementById("scaStoreId").value = storeId;
+  document.getElementById("scaStoreName").textContent = st.storeName;
+  document.getElementById("scaContractRate").textContent = (st.contractRate != null ? st.contractRate : 5) + "%";
+  document.getElementById("scaRemainingCount").textContent = st.ordersRemaining.length;
+  document.getElementById("scaRemainingGross").textContent = st.grossRemaining.toFixed(2) + " د.ل";
+  document.getElementById("scaLastOrderNo").textContent = st.ordersRemaining.length > 0
+    ? (st.ordersRemaining[st.ordersRemaining.length - 1].orderNo || "—")
+    : "—";
+  document.getElementById("scaPeriodType").value = "manual";
+  document.getElementById("scaRateInput").value = (st.contractRate != null ? st.contractRate : 5);
+  document.getElementById("scaNoteInput").value = "";
+  const lastOrdInp = document.getElementById("scaLastOrderInput");
+  if (lastOrdInp) lastOrdInp.value = "";
+  document.getElementById("scaPreviewBox").style.display = "none";
+
+  ov.classList.remove("hidden");
+  window.admRecalcClosePreview();
+};
+
+window.admRecalcClosePreview = () => {
+  const stId = document.getElementById("scaStoreId").value;
+  const st = _admStoresCache.find(x => x.storeId === stId);
+  if (!st) return;
+  const gross = st.grossRemaining;
+  const rate = parseFloat(document.getElementById("scaRateInput").value) || 0;
+  const comm = Math.round(gross * rate * 100) / 10000;
+  const net = Math.round((gross - comm) * 100) / 100;
+
+  const box = document.getElementById("scaPreviewBox");
+  box.style.display = "block";
+  box.innerHTML = `
+    <div style="display:flex;justify-content:space-between"><span>إجمالي المبيعات:</span><b>${gross.toFixed(2)} د.ل</b></div>
+    <div style="display:flex;justify-content:space-between"><span>العمولة (${rate}%):</span><b style="color:#dc2626">-${comm.toFixed(2)} د.ل</b></div>
+    <div style="display:flex;justify-content:space-between;border-top:1px dashed var(--border);padding-top:4px;margin-top:4px"><span style="font-weight:800">الصافي للمطعم:</span><b style="color:#16a34a;font-size:15px">${net.toFixed(2)} د.ل</b></div>
+  `;
+};
+
+window.closeStoreCloseModal = () => {
+  const ov = document.getElementById("storeCloseAccountOverlay");
+  if (ov) ov.classList.add("hidden");
+};
+
+window.admConfirmCloseAccount = async () => {
+  if (!hasAdminPrivilege()) {
+    callShowToast("❌ غير مصرح لك", "error");
+    return;
+  }
+
+  const storeId = document.getElementById("scaStoreId").value;
+  const periodType = document.getElementById("scaPeriodType").value || "manual";
+  const rate = parseFloat(document.getElementById("scaRateInput").value);
+  const note = (document.getElementById("scaNoteInput").value || "").trim();
+  const lastOrderOpt = (document.getElementById("scaLastOrderInput")?.value || "").trim();
+
+  if (isNaN(rate) || rate < 0 || rate > 100) {
+    callShowToast("⚠️ نسبة العمولة يجب أن تكون بين 0 و 100", "warn");
+    return;
+  }
+
+  if (!confirm(`هل أنت متأكد من إغلاق حساب المطعم بنسبة عمولة ${rate}%؟`)) return;
+
+  const btn = document.getElementById("scaConfirmBtn");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري تنفيذ الإغلاق..."; }
+
+  try {
+    const sb = getSupabaseClient();
+    const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_close_store_account", {
+      p_store_id: storeId,
+      p_period_type: periodType,
+      p_last_order_no: lastOrderOpt || null,
+      p_commission_rate: rate,
+      p_note: note
+    });
+
+    if (rpcErr) {
+      callShowToast("❌ خطأ: " + rpcErr.message, "error");
+      return;
+    }
+    if (!rpcRes || !rpcRes.ok) {
+      callShowToast("❌ " + ((rpcRes && rpcRes.error) || "فشل الإغلاق"), "error");
+      return;
+    }
+
+    callShowToast(`✅ تم الإغلاق بنجاح! الصافي: ${Number(rpcRes.net).toFixed(2)} د.ل`, "success", 4000);
+    window.closeStoreCloseModal();
+    await loadAdminStoresPayouts();
+    if (_admWalActiveTab === "ledger") loadAdminLedger();
+  } catch (e) {
+    callShowToast("خطأ: " + e.message, "error");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "🔒 تأكيد الإغلاق"; }
+  }
+};
+
+// تأكيد دفع الإغلاق
+window.admConfirmMarkPaid = async (settlementId) => {
+  if (!hasAdminPrivilege()) {
+    callShowToast("❌ غير مصرح لك", "error");
+    return;
+  }
+  if (!confirm("هل أنت متأكد من تأكيد دفع هذا الإغلاق للمطعم؟ سيتم إضافة العمولة لمحفظة المنصة.")) return;
+
+  try {
+    const sb = getSupabaseClient();
+    const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_mark_settlement_paid", {
+      p_settlement_id: settlementId,
+      p_note: ""
+    });
+
+    if (rpcErr) {
+      callShowToast("❌ خطأ: " + rpcErr.message, "error");
+      return;
+    }
+    if (!rpcRes || !rpcRes.ok) {
+      callShowToast("❌ " + ((rpcRes && rpcRes.error) || "فشل"), "error");
+      return;
+    }
+
+    callShowToast(`✅ تم تأكيد الدفع! عمولة أُضيفت لمحفظة المنصة: ${Number(rpcRes.commission_added).toFixed(2)} د.ل`, "success", 4000);
+    await loadAdminStoresPayouts();
+  } catch (e) {
+    callShowToast("خطأ: " + e.message, "error");
+  }
+};
+
+// عرض سجل الإغلاقات لمطعم
+window.admViewSettlementHistory = async (storeId) => {
+  const ov = document.getElementById("storeSettlementsHistoryOverlay");
+  const box = document.getElementById("sshListBox");
+  if (!ov || !box) return;
+
+  const st = _admStoresCache.find(x => x.storeId === storeId);
+  document.getElementById("sshTitle").textContent = `📜 سجل الإغلاقات — ${st ? st.storeName : storeId}`;
+  box.innerHTML = `<div class="reportsEmpty">⏳ جاري التحميل...</div>`;
+  ov.classList.remove("hidden");
+
+  try {
+    const sb = getSupabaseClient();
+    const { data: rpcRes, error: rpcErr } = await sb.rpc("admin_list_settlements", {
+      p_store_id: storeId,
+      p_limit: 100
+    });
+
+    if (rpcErr || !rpcRes || !rpcRes.ok) {
+      box.innerHTML = `<div class="reportsEmpty">خطأ في التحميل</div>`;
+      return;
+    }
+    const rows = rpcRes.rows || [];
+    if (rows.length === 0) {
+      box.innerHTML = `<div class="reportsEmpty">لا توجد إغلاقات سابقة لهذا المطعم</div>`;
+      return;
+    }
+
+    box.innerHTML = rows.map(s => `
+      <div style="background:var(--card);border:1px solid var(--border);border-radius:10px;padding:10px;margin-bottom:8px">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+          <b style="font-size:13px">إغلاق #${s.id} — ${s.period_type === 'weekly' ? 'أسبوعي' : s.period_type === 'monthly' ? 'شهري' : 'يدوي'}</b>
+          <span style="font-size:11px;font-weight:800;color:${s.status === 'paid' ? '#16a34a' : '#d97706'}">${s.status === 'paid' ? '✅ مدفوع' : '⏳ غير مدفوع'}</span>
+        </div>
+        <div style="font-size:11.5px;color:var(--muted)">من ${new Date(s.period_from).toLocaleString('ar-LY')} إلى ${new Date(s.period_to).toLocaleString('ar-LY')}</div>
+        <div style="font-size:12px;margin-top:4px">الطلبات: <b>${s.orders_count}</b> | الإجمالي: <b>${Number(s.gross_amount).toFixed(2)} د.ل</b> | العمولة (${s.commission_rate}%): <b>${Number(s.commission_amount).toFixed(2)} د.ل</b> | الصافي: <b style="color:#15803d">${Number(s.net_payout).toFixed(2)} د.ل</b></div>
+        ${s.last_order_no ? `<div style="font-size:11px;color:var(--muted);margin-top:3px">آخر طلبية: #${callEscapeHtml(s.last_order_no)}</div>` : ''}
+        ${s.status !== 'paid' ? `<button type="button" onclick="admConfirmMarkPaid(${s.id})" style="margin-top:6px;padding:5px 10px;border-radius:6px;border:none;background:#16a34a;color:#fff;font-weight:800;font-size:11px;cursor:pointer">✅ تأكيد الدفع</button>` : ''}
       </div>
     `).join("");
   } catch (e) {
     box.innerHTML = `<div class="reportsEmpty">خطأ: ${e.message}</div>`;
   }
-}
+};
+
+window.closeStoreSettlementsHistory = () => {
+  const ov = document.getElementById("storeSettlementsHistoryOverlay");
+  if (ov) ov.classList.add("hidden");
+};
 
 // 14. دوال التحكم بالدفع من السلة
 window.toggleRestPaymentMethod = () => {
