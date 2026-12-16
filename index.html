@@ -3522,6 +3522,12 @@ window.openInbox = window.openInbox || function() {
 
           </button>
 
+          <button type="button" id="chatMoreBlockItem" class="chatMoreItem danger" onclick="closeChatMoreMenu();toggleUserBlockFromChat()">
+
+            <span>🚫</span><span id="chatMoreBlockLabel">حظر مستخدم</span>
+
+          </button>
+
           <button type="button" class="chatMoreItem" onclick="closeChatMoreMenu();chatActionReport()">
 
             <span>🚩</span><span>إبلاغ عن المحادثة</span>
@@ -3632,6 +3638,12 @@ window.openInbox = window.openInbox || function() {
         <div id="chatReplyPreviewText" class="chatReplyPreviewText">...</div>
       </div>
       <button type="button" onclick="cancelChatReply()" class="chatReplyCancelBtn" title="إلغاء الرد">✕</button>
+    </div>
+
+    <!-- 🚫 شريط تنبيه الحظر داخل المحادثة -->
+    <div id="chatBlockBanner" class="hidden" style="display:none;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;background:#fef2f2;border-top:1.5px solid #fecaca;color:#991b1b;font-size:12.5px;font-weight:800;flex:0 0 auto;flex-wrap:wrap">
+      <span id="chatBlockBannerText" style="flex:1;min-width:180px;line-height:1.7">🚫 تم حظر هذا المستخدم</span>
+      <button type="button" id="chatBlockUnblockBtn" onclick="toggleUserBlockFromChat()" style="display:none;background:#0284c7;color:#fff;border:none;border-radius:10px;padding:7px 14px;font-weight:800;font-size:12.5px;cursor:pointer;font-family:inherit">إلغاء الحظر</button>
     </div>
 
     <!-- شريط إرسال الرسائل والأزرار التفاعلية الفاخر -->
@@ -4068,7 +4080,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=299"></script>
+<script type="module" src="app.js?v=300"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
@@ -4515,6 +4527,23 @@ window.openInbox = window.openInbox || function() {
   </div>
 </div>
 
+<!-- 🚫 شاشة الأشخاص المحظورين -->
+<div id="blockedUsersOverlay" class="overlay fullscreen hidden" style="z-index:5200">
+  <div class="sheet" style="height:100%;max-height:100%;display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:0;background:var(--bg)">
+    <div style="display:flex;align-items:center;gap:10px;padding:12px 16px;background:var(--card);border-bottom:1.5px solid var(--border);flex:0 0 auto;box-shadow:0 2px 8px rgba(0,0,0,0.03)">
+      <button type="button" onclick="closeBlockedUsersScreen()" style="background:none;border:none;font-size:26px;color:var(--text);cursor:pointer;padding:0 6px;line-height:1" title="رجوع">‹</button>
+      <h3 style="flex:1;text-align:center;margin:0;font-size:16px;font-weight:900">🚫 الأشخاص المحظورون</h3>
+      <div style="width:38px;height:38px;flex:0 0 auto"></div>
+    </div>
+    <div style="flex:1;overflow-y:auto;padding:14px">
+      <div style="background:#fef2f2;border:1px solid #fecaca;color:#991b1b;border-radius:12px;padding:10px 12px;font-size:12px;font-weight:700;line-height:1.8;margin-bottom:12px">
+        المستخدمون المحظورون لا يمكنهم مراسلتك أو الاتصال بك، ولا يمكنك مراسلتهم أو الاتصال بهم. سجل المحادثات القديمة يبقى محفوظاً.
+      </div>
+      <div id="blockedUsersList"><div class="reportsEmpty">⏳ جاري التحميل...</div></div>
+    </div>
+  </div>
+</div>
+
 <!-- ============================================ -->
 <!-- 📱 القائمة الجانبية الفاخرة (Side Drawer Menu) -->
 <!-- ============================================ -->
@@ -4622,6 +4651,19 @@ window.openInbox = window.openInbox || function() {
           <div class="smdDesc">تنبيهات المتابعين والتفاعل المباشر</div>
         </div>
         <span class="smdBadge" id="smdNotifBadge" style="display:none;background:#ef4444;color:#fff">0</span>
+        <span class="smdArrow">‹</span>
+      </div>
+
+      <!-- 5. الأشخاص المحظورون -->
+      <div class="smdItem" id="smdBlockedItem" onclick="closeSideMenu(); setTimeout(openBlockedUsersScreen, 150);">
+        <div class="smdIcon" style="background:#f1f5f9;color:#475569;font-size:18px;display:flex;align-items:center;justify-content:center;">
+          🚫
+        </div>
+        <div class="smdContent">
+          <div class="smdTitle">الأشخاص المحظورون</div>
+          <div class="smdDesc">إدارة قائمة المستخدمين الذين حظرتهم</div>
+        </div>
+        <span class="smdBadge" id="smdBlockedCount" style="display:none;background:#fee2e2;color:#b91c1c">0</span>
         <span class="smdArrow">‹</span>
       </div>
 
