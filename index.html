@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=268').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=272').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -4068,7 +4068,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=293"></script>
+<script type="module" src="app.js?v=298"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
@@ -4687,8 +4687,9 @@ window.openInbox = window.openInbox || function() {
 <!-- حقول اختيار الصورة الشخصية والغلاف خارج النوافذ المخفية لضمان الاستجابة 100% على كل الأجهزة -->
 <input type="file" id="profileAvatarInput" accept="image/*" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleProfileAvatarSelected(event)">
 <input type="file" id="directProfileCoverInput" accept="image/*" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleDirectProfileCoverUpload(event)">
-  <!-- 🔒 نافذة إغلاق حساب المطعم -->
-<div id="storeCloseAccountOverlay" class="overlay hidden" style="z-index:7600">
+
+<!-- 🔒 نافذة إغلاق حساب المطعم -->
+<div id="storeCloseAccountOverlay" class="overlay hidden" style="z-index:7600" onclick="if(event.target===this)closeStoreCloseModal()">
   <div class="sheet" style="max-width:440px;border-radius:18px;padding:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
       <h3 style="margin:0;font-size:16px;font-weight:900">🔒 إغلاق حساب المطعم</h3>
@@ -4738,7 +4739,7 @@ window.openInbox = window.openInbox || function() {
 </div>
 
 <!-- 📜 نافذة سجل الإغلاقات -->
-<div id="storeSettlementsHistoryOverlay" class="overlay hidden" style="z-index:7600">
+<div id="storeSettlementsHistoryOverlay" class="overlay hidden" style="z-index:7600" onclick="if(event.target===this)closeStoreSettlementsHistory()">
   <div class="sheet" style="max-width:460px;border-radius:18px;padding:16px;max-height:85vh;overflow-y:auto">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
       <h3 style="margin:0;font-size:15px;font-weight:900" id="sshTitle">📜 سجل الإغلاقات</h3>
@@ -4747,6 +4748,7 @@ window.openInbox = window.openInbox || function() {
     <div id="sshListBox"></div>
   </div>
 </div>
+
 </body>
 
 </html>
