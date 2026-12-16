@@ -332,12 +332,12 @@ function sanitizeCorruptedSellerMedia() {
     if (myProfile.username === "abd") { myProfile.username = null; touched = true; }
     if (myProfile.phone && myProfile.phone.includes("928476784")) { myProfile.phone = null; touched = true; }
     if (touched && typeof supabase !== 'undefined' && supabase && myProfile.id) {
-      supabase.from("profiles").update({
+      Promise.resolve(supabase.from("profiles").update({
         avatar: myProfile.avatar,
         name: myProfile.name,
         username: myProfile.username,
         phone: myProfile.phone
-      }).eq("id", myProfile.id).catch(()=>{});
+      }).eq("id", myProfile.id)).catch(()=>{});
     }
   }
 
@@ -767,7 +767,7 @@ window.resolveAndSyncUserProfile = async function(user){
       email: (finalEmail && !finalEmail.startsWith("wa_")) ? finalEmail : null,
       updated_at: Date.now()
     };
-    sb.from("profiles").upsert(cleanMasterProfile, { onConflict: "id" }).catch(()=>{});
+    Promise.resolve(sb.from("profiles").upsert(cleanMasterProfile, { onConflict: "id" })).catch(()=>{});
 
     // If current session uses an alias UID (e.g. phone UID), keep minimal linked row without duplicating unique columns (member_no/phone/username)
     if(user.uid !== masterUid){
@@ -780,18 +780,18 @@ window.resolveAndSyncUserProfile = async function(user){
         email: (finalEmail && !finalEmail.startsWith("wa_")) ? finalEmail : null,
         updated_at: Date.now()
       };
-      sb.from("profiles").upsert(aliasProfileRow, { onConflict: "id" }).catch(()=>{});
+      Promise.resolve(sb.from("profiles").upsert(aliasProfileRow, { onConflict: "id" })).catch(()=>{});
     }
 
     if(finalPhone && isVerified){
       const realEmailVal = (finalEmail && !finalEmail.startsWith("wa_") && !finalEmail.endsWith("@tasawuq.ly") && !finalEmail.endsWith("@tasawuqnow.com")) ? finalEmail.toLowerCase().trim() : "";
-      sb.from("phones").upsert({
+      Promise.resolve(sb.from("phones").upsert({
         phone: finalPhone,
         uid: masterUid,
         email: realEmailVal || ("wa_" + finalPhone + "@tasawuq.ly"),
         local_phone: (typeof formatCallPhone === 'function' ? formatCallPhone(finalPhone) : finalPhone),
         linked_at: Date.now()
-      }, { onConflict: "phone" }).catch(()=>{});
+      }, { onConflict: "phone" })).catch(()=>{});
     }
   }
 
@@ -879,7 +879,7 @@ window.resolveAndSyncUserProfile = async function(user){
           }
         });
         if(toInsert.length > 0){
-          sb.from("user_follows").upsert(toInsert, { onConflict: "id" }).catch(()=>{});
+          Promise.resolve(sb.from("user_follows").upsert(toInsert, { onConflict: "id" })).catch(()=>{});
         }
       }
     } catch(e){}
@@ -9643,10 +9643,10 @@ if(wasEditing){
   try {
     const sb = window.supabase || supabase;
     if (sb && editingPostId) {
-      sb.from("posts").update({
+      Promise.resolve(sb.from("posts").update({
         video_url: finalVideoUrl || null,
         specs: upd.specs || {}
-      }).eq("id", editingPostId).catch(()=>{});
+      }).eq("id", editingPostId)).catch(()=>{});
     }
   } catch(e){}
 
@@ -18675,31 +18675,49 @@ window.saveMyName=async()=>{
     if(anEl) anEl.textContent=name;
 
     const sb = window.supabase || supabase;
-    if(sb) sb.from("profiles").update({ name }).in("id", candUids).catch(()=>{});
+    const targetUids = (Array.isArray(candUids) ? candUids : [me.uid]).filter(Boolean);
+    if(!targetUids.includes(me.uid)) targetUids.push(me.uid);
 
-    if(typeof db !== 'undefined' && db){
-      candUids.forEach(u => {
-        setDoc(doc(db,"profiles",u),{name},{merge:true}).catch(()=>{});
-      });
+    // Supabase query builders are thenables without .catch(), so wrap in Promise.resolve/async helpers.
+    const writeName = async () => {
+      if(!sb) throw new Error("خدمة قاعدة البيانات غير جاهزة، حاول مرة أخرى");
+      const { error } = await sb.from("profiles").update({ name, updated_at: Date.now() }).in("id", targetUids);
+      if(error) throw error;
+    };
+
+    try {
+      await writeName();
+    } catch(firstErr) {
+      // Row may not exist yet for this account: create it, then retry the update once.
+      try {
+        if(!sb) throw firstErr;
+        const { error: upErr } = await sb.from("profiles").upsert({ id: me.uid, name, updated_at: Date.now() }, { onConflict: "id" });
+        if(upErr) throw upErr;
+        const { error: updErr } = await sb.from("profiles").update({ name, updated_at: Date.now() }).in("id", targetUids);
+        if(updErr) throw updErr;
+      } catch(secondErr) {
+        myProfile.name = (window._linkedProfileState && window._linkedProfileState.name) || "";
+        throw new Error((secondErr && secondErr.message) || (firstErr && firstErr.message) || "فشل الاتصال بقاعدة البيانات");
+      }
     }
+
+    if(window._linkedProfileState && window._linkedProfileState.userUid === me.uid) window._linkedProfileState.name = name;
+    try { localStorage.setItem("tasawuq_profile_name_" + me.uid, name); } catch(e) {}
 
     const mine=allPosts.filter(p => (typeof window.isPostMine === "function" ? window.isPostMine(p) : p.uid === me.uid));
 
     mine.forEach(p=>p.sellerName=name);
 
-    if(typeof db !== 'undefined' && db){
-      Promise.all(mine.map(p=>updateDoc(doc(db,"posts",p.id),{sellerName:name}).catch(()=>{}))).catch(()=>{});
+    if(sb && mine.length){
+      Promise.resolve(sb.from("posts").update({ seller_name: name }).in("id", mine.map(p => p.id))).catch(()=>{});
     }
 
-    if(myStore && typeof db !== 'undefined' && db){
-
-      try{ await updateDoc(doc(db,"stores",myStore.id),{ownerUsername:(myProfile&&myProfile.username)||""}); }catch(e){}
-
-    }
+    const dnEl = document.getElementById("accountName");
+    if(dnEl) dnEl.textContent = name;
 
     showToast("✅ تم حفظ الاسم بنجاح","success");
 
-  }catch(e){showToast("تعذر حفظ الاسم: "+e.message,"error");}
+  }catch(e){showToast("تعذر حفظ الاسم: "+((e && e.message) || "خطأ غير معروف"),"error");}
 
 };
 
@@ -18742,7 +18760,7 @@ window.saveMyUsername=async()=>{
     const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
     const canonUid = (typeof window.getCanonicalWalletUid === 'function' ? null : null) || (myProfile && (myProfile.originalUid || myProfile.original_uid)) || (window._linkedProfileState && window._linkedProfileState.masterUid) || me.uid;
     const sb = window.supabase || supabase;
-    if(sb) sb.from("profiles").update({ username: res.value }).eq("id", canonUid).catch(()=>{});
+    if(sb) Promise.resolve(sb.from("profiles").update({ username: res.value }).eq("id", canonUid)).catch(()=>{});
     if(typeof db !== 'undefined' && db){
       setDoc(doc(db,"profiles",canonUid),{username:res.value},{merge:true}).catch(()=>{});
     }
@@ -18826,9 +18844,9 @@ window.saveMyEmail = async () => {
 
     // تحديث في Supabase
     if (sb) {
-      await sb.from("profiles").update({ email: raw, updated_at: Date.now() }).in("id", candUids).catch(()=>{});
+      await Promise.resolve(sb.from("profiles").update({ email: raw, updated_at: Date.now() }).in("id", candUids)).catch(()=>{});
       if (phoneVal) {
-        await sb.from("phones").update({ email: raw }).eq("phone", phoneVal).catch(()=>{});
+        await Promise.resolve(sb.from("phones").update({ email: raw }).eq("phone", phoneVal)).catch(()=>{});
       }
     }
 
@@ -21769,7 +21787,7 @@ window.confirmWhatsAppOtp = async function(){
         // حفظ وتحديث في قاعدة بيانات Supabase بالأعمدة الصحيحة فقط (دون كسر قيد الجدول أو استبدال ملكية الحساب الرئيسي)
         if(sb){
           if(origUid !== loggedInUser.uid){
-            await sb.from("profiles").upsert({
+            await Promise.resolve(sb.from("profiles").upsert({
               id: origUid,
               name: finalName,
               username: finalUsername,
@@ -21779,9 +21797,9 @@ window.confirmWhatsAppOtp = async function(){
               email: linkedGoogleEmail || null,
               phone: cleanPhone,
               updated_at: now
-            }, { onConflict: "id" }).catch(()=>{});
+            }, { onConflict: "id" })).catch(()=>{});
 
-            await sb.from("profiles").upsert({
+            await Promise.resolve(sb.from("profiles").upsert({
               id: loggedInUser.uid,
               name: finalName,
               phone: null,
@@ -21789,9 +21807,9 @@ window.confirmWhatsAppOtp = async function(){
               avatar: finalAvatar,
               email: linkedGoogleEmail || null,
               updated_at: now
-            }, { onConflict: "id" }).catch(()=>{});
+            }, { onConflict: "id" })).catch(()=>{});
           } else {
-            await sb.from("profiles").upsert({
+            await Promise.resolve(sb.from("profiles").upsert({
               id: loggedInUser.uid,
               name: finalName,
               username: finalUsername,
@@ -21801,7 +21819,7 @@ window.confirmWhatsAppOtp = async function(){
               email: linkedGoogleEmail || null,
               phone: cleanPhone,
               updated_at: now
-            }, { onConflict: "id" }).catch(()=>{});
+            }, { onConflict: "id" })).catch(()=>{});
           }
 
           try {
@@ -21811,13 +21829,13 @@ window.confirmWhatsAppOtp = async function(){
             }
           } catch(e){}
 
-          await sb.from("phones").upsert({
+          await Promise.resolve(sb.from("phones").upsert({
             phone: cleanPhone,
             uid: origUid,
             email: linkedGoogleEmail || finalEmail,
             local_phone: localPhone,
             linked_at: now
-          }, { onConflict: "phone" }).catch(()=>{});
+          }, { onConflict: "phone" })).catch(()=>{});
 
           // جلب الصورة والغلاف من جدول feedback لجميع المعرفات المربوطة
           try {
@@ -25303,7 +25321,7 @@ export async function saveWalletPin(uid, pin) {
         upsertRows.push({ id: "pin_" + uid, type: "wallet_pin", uid: uid, message: hashedRaw, updated_at: Date.now() });
       }
       for (const r of upsertRows) {
-        await sb.from("feedback").upsert(r, { onConflict: "id" }).catch(() => {});
+        await Promise.resolve(sb.from("feedback").upsert(r, { onConflict: "id" })).catch(() => {});
       }
     } catch (e) {}
   }
@@ -29923,7 +29941,7 @@ window.saveMyRegion = async function(cityArg, areaArg, opts = {}) {
         updatedAt: Date.now()
       });
       await Promise.all(candUids.map(cId =>
-        sb.from("feedback").upsert({
+        Promise.resolve(sb.from("feedback").upsert({
           id: "city_" + cId,
           type: "profile_city",
           uid: cId,
@@ -29931,7 +29949,7 @@ window.saveMyRegion = async function(cityArg, areaArg, opts = {}) {
           user_phone: (myProfile && myProfile.phone) || "",
           message: payloadStr,
           created_at: Date.now()
-        }, { onConflict: "id" }).catch(() => {})
+        }, { onConflict: "id" })).catch(() => {})
       ));
     }
     if(typeof db !== 'undefined' && db && typeof setDoc === 'function' && typeof doc === 'function'){
@@ -30058,7 +30076,7 @@ window.saveAllProfileData = async () => {
 
         const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
         const sb = window.supabase || supabase;
-        if(sb) sb.from("profiles").update({ name: newName }).in("id", candUids).catch(()=>{});
+        if(sb) Promise.resolve(sb.from("profiles").update({ name: newName }).in("id", candUids)).catch(()=>{});
 
         if(typeof db !== 'undefined' && db){
           candUids.forEach(u => {
@@ -30110,7 +30128,7 @@ window.saveAllProfileData = async () => {
         const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(me.uid) : [me.uid];
         const canonUid = (myProfile && (myProfile.originalUid || myProfile.original_uid)) || (window._linkedProfileState && window._linkedProfileState.masterUid) || me.uid;
         const sb = window.supabase || supabase;
-        if(sb) sb.from("profiles").update({ username: res.value }).eq("id", canonUid).catch(()=>{});
+        if(sb) Promise.resolve(sb.from("profiles").update({ username: res.value }).eq("id", canonUid)).catch(()=>{});
 
         if(typeof db !== 'undefined' && db){
           setDoc(doc(db, "profiles", canonUid), { username: res.value }, { merge: true }).catch(()=>{});
@@ -32383,48 +32401,48 @@ export async function executeAccountDeletion() {
     if (sb) {
       // أ) حذف سجل الهاتف من جدول phones حتى يتم تحرير الرقم بالكامل فوراً
       if(phoneList.length > 0){
-        await sb.from("phones").delete().in("phone", phoneList).catch(() => {});
+        await Promise.resolve(sb.from("phones").delete().in("phone", phoneList)).catch(() => {});
       }
       if(candUids.length > 0){
-        await sb.from("phones").delete().in("uid", candUids).catch(() => {});
+        await Promise.resolve(sb.from("phones").delete().in("uid", candUids)).catch(() => {});
       }
       const realDelEmail = (user && user.email && !user.email.startsWith("wa_") && !user.email.endsWith("@tasawuq.ly"))
         ? user.email.toLowerCase().trim()
         : ((prof && prof.email && !String(prof.email).startsWith("wa_") && !String(prof.email).endsWith("@tasawuq.ly")) ? String(prof.email).toLowerCase().trim() : "");
       if(realDelEmail){
-        await sb.from("phones").delete().eq("email", realDelEmail).catch(() => {});
+        await Promise.resolve(sb.from("phones").delete().eq("email", realDelEmail)).catch(() => {});
       }
 
       // ب) حذف الملف الشخصي profiles بالمعرفات ورقم الهاتف
       if(candUids.length > 0){
-        await sb.from("profiles").delete().in("id", candUids).catch(() => {});
+        await Promise.resolve(sb.from("profiles").delete().in("id", candUids)).catch(() => {});
       }
       if(phoneList.length > 0){
-        await sb.from("profiles").delete().in("phone", phoneList).catch(() => {});
+        await Promise.resolve(sb.from("profiles").delete().in("phone", phoneList)).catch(() => {});
       }
 
       // ج) حذف الإعلانات posts بالمعرفات ورقم الهاتف
       if(candUids.length > 0){
-        await sb.from("posts").delete().in("uid", candUids).catch(() => {});
+        await Promise.resolve(sb.from("posts").delete().in("uid", candUids)).catch(() => {});
       }
       if(phoneList.length > 0){
-        await sb.from("posts").delete().in("phone", phoneList).catch(() => {});
+        await Promise.resolve(sb.from("posts").delete().in("phone", phoneList)).catch(() => {});
       }
 
       // د) حذف الملاحظات والصور من feedback
       if(candUids.length > 0){
         const fbKeys = candUids.flatMap(u => [u, "avatar_" + u, "cover_" + u]);
-        await sb.from("feedback").delete().in("uid", candUids).catch(() => {});
-        await sb.from("feedback").delete().in("id", fbKeys).catch(() => {});
+        await Promise.resolve(sb.from("feedback").delete().in("uid", candUids)).catch(() => {});
+        await Promise.resolve(sb.from("feedback").delete().in("id", fbKeys)).catch(() => {});
       }
 
       // هـ) حذف المتابعات والحدود والنقاط والمحفظة
       if(candUids.length > 0){
         const followFilters = candUids.map(u => 'follower_uid.eq.' + u).concat(candUids.map(u => 'seller_uid.eq.' + u));
-        await sb.from("user_follows").delete().or(followFilters.join(",")).catch(() => {});
-        await sb.from("user_limits").delete().in("uid", candUids).catch(() => {});
-        await sb.from("user_points").delete().in("uid", candUids).catch(() => {});
-        await sb.from("wallet_transactions").delete().in("uid", candUids).catch(() => {});
+        await Promise.resolve(sb.from("user_follows").delete().or(followFilters.join(","))).catch(() => {});
+        await Promise.resolve(sb.from("user_limits").delete().in("uid", candUids)).catch(() => {});
+        await Promise.resolve(sb.from("user_points").delete().in("uid", candUids)).catch(() => {});
+        await Promise.resolve(sb.from("wallet_transactions").delete().in("uid", candUids)).catch(() => {});
       }
     }
 
@@ -33247,11 +33265,11 @@ window.deleteCurrentReelVideo = async function() {
     // 1) تحديث في Supabase فورياً
     const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
     if (sb) {
-      await sb.from("posts").update({
+      await Promise.resolve(sb.from("posts").update({
         video_url: null,
         video_placement: null,
         specs: cleanSpecs
-      }).eq("id", postId).catch(()=>{});
+      }).eq("id", postId)).catch(()=>{});
     }
 
     // 2) تحديث في Firestore / Supabase Adapter
@@ -33343,11 +33361,11 @@ window.deletePostVideoDirect = async function(postId) {
 
     const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
     if (sb) {
-      await sb.from("posts").update({
+      await Promise.resolve(sb.from("posts").update({
         video_url: null,
         video_placement: null,
         specs: cleanSpecs
-      }).eq("id", postId).catch(()=>{});
+      }).eq("id", postId)).catch(()=>{});
     }
 
     if (typeof db !== 'undefined' && db && typeof updateDoc === 'function') {
