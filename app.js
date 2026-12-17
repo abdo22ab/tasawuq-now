@@ -269,6 +269,21 @@ function isAbdoAccount(user, prof) {
 }
 window.isAbdoAccount = isAbdoAccount;
 
+// 👑 مالك الموقع فقط (وليس صاحب المتجر/المطعم ولا بقية الأدمنز)
+function isSiteOwnerNow(user, prof) {
+  try {
+    const u = (user !== undefined) ? user : ((typeof auth !== 'undefined' && auth) ? auth.currentUser : null);
+    const p = (prof !== undefined) ? prof : ((typeof myProfile !== 'undefined') ? myProfile : null);
+    if (isAbdoAccount(u, p)) return true;
+    const em = String((u && u.email) || (p && p.email) || '').toLowerCase().trim();
+    if (em && em === String(ADMIN_EMAIL).toLowerCase()) return true;
+    const uid = (u && u.uid) || (p && (p.id || p.uid)) || '';
+    if (uid && typeof ABDO_UIDS !== 'undefined' && ABDO_UIDS.includes(uid)) return true;
+  } catch(e) {}
+  return false;
+}
+window.isSiteOwnerNow = isSiteOwnerNow;
+
 const ABDO_CANONICAL_WALLET_UID = "NrYY8We8VDgBiEk98bbxvkyfq2N2";
 function getCanonicalWalletUid(uid, user, prof) {
   const me = user || ((typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.uid === uid) ? auth.currentUser : null);
@@ -8670,6 +8685,149 @@ function renderDetailsSpecs(p) {
 
    ============================================ */
 
+/* ============================================================
+   📋 قائمة «المزيد ⋮» الموحدة (Bottom Sheet) — بطاقات الإعلانات والمتاجر
+   ============================================================ */
+function ensureMoreSheet(){
+  let ov=document.getElementById("appMoreSheet");
+  if(ov) return ov;
+  ov=document.createElement("div");
+  ov.id="appMoreSheet";
+  ov.className="moreSheetOverlay hidden";
+  ov.innerHTML=`<div class="moreSheetBackdrop"></div><div class="moreSheetPanel" role="menu" aria-label="المزيد"><div class="moreSheetHandle"></div><div class="moreSheetTitle" id="appMoreSheetTitle"></div><div class="moreSheetList" id="appMoreSheetList"></div></div>`;
+  document.body.appendChild(ov);
+  const bd=ov.querySelector(".moreSheetBackdrop");
+  if(bd) bd.addEventListener("click",()=>window.closeMoreSheet());
+  return ov;
+}
+window.closeMoreSheet=function(){
+  const ov=document.getElementById("appMoreSheet");
+  if(ov) ov.classList.add("hidden");
+};
+window.openMoreSheet=function(title, items){
+  if(!Array.isArray(items) || !items.length) return;
+  const ov=ensureMoreSheet();
+  const t=document.getElementById("appMoreSheetTitle");
+  if(t) t.textContent=title||"المزيد";
+  const list=document.getElementById("appMoreSheetList");
+  if(!list) return;
+  list.innerHTML="";
+  items.forEach(it=>{
+    if(!it) return;
+    const b=document.createElement("button");
+    b.type="button";
+    b.className="moreSheetItem"+(it.danger?" danger":"");
+    b.setAttribute("role","menuitem");
+    const ic=document.createElement("span");
+    ic.className="moreSheetIcon";
+    ic.textContent=it.icon||"•";
+    const lb=document.createElement("span");
+    lb.className="moreSheetLabel";
+    lb.textContent=it.label||"";
+    b.appendChild(ic); b.appendChild(lb);
+    if(it.sub){ const sb=document.createElement("span"); sb.className="moreSheetSub"; sb.textContent=it.sub; b.appendChild(sb); }
+    b.addEventListener("click",(e)=>{
+      e.preventDefault(); e.stopPropagation();
+      window.closeMoreSheet();
+      if(typeof it.onClick==="function"){
+        setTimeout(()=>{ try{ it.onClick(); }catch(err){ console.warn("moreSheet action error:", err); } }, 60);
+      }
+    });
+    list.appendChild(b);
+  });
+  ov.classList.remove("hidden");
+};
+window.openCardMore=function(id, event){
+  if(event){ event.stopPropagation(); event.preventDefault(); }
+  const p=(Array.isArray(allPosts)?allPosts:[]).find(x=>x.id===id);
+  if(!p) return;
+  const me=auth.currentUser;
+  const isOwner = (typeof window.isPostMine === "function" ? window.isPostMine(p) : (me && p.uid === me.uid));
+  const isMyStorePost = myStore && p.storeId===myStore.id;
+  const canDelete = isAdmin || isOwner || isMyStorePost;
+  const isSold = !!p.sold;
+  const inCompare = compareList.includes(id);
+  const items=[];
+  items.push({icon: inCompare?"✅":"⚖️", label: inCompare?"إزالة من المقارنة":"أضف إلى المقارنة", onClick: ()=>{ if(typeof window.toggleCompare==="function") window.toggleCompare(id); }});
+  if(canDelete){
+    items.push({icon:"✏️", label:"تعديل الإعلان", onClick: ()=>{ if(typeof window.editPost==="function") window.editPost(id); }});
+    if(!isSold) items.push({icon:"🔄", label:"تجديد 30 يوم", onClick: ()=>{ if(typeof window.renewPost==="function") window.renewPost(id); }});
+    items.push({icon:isSold?"↩️":"✅", label:isSold?"إلغاء (تم البيع)":"تم البيع", onClick: ()=>{ if(typeof window.toggleSold==="function") window.toggleSold(id); }});
+  }
+  if(isAdmin){
+    const featNow = (typeof isPostFeatured === "function") && isPostFeatured(p);
+    items.push({icon:featNow?"⭐":"☆", label:featNow?"إلغاء التمييز":"تمييز الإعلان", onClick: ()=>{ if(typeof window.toggleFeatured==="function") window.toggleFeatured(id); }});
+  }
+  if(canDelete){
+    items.push({icon:"🗑️", label:"حذف الإعلان", danger:true, onClick: ()=>{ if(typeof window.deletePost==="function") window.deletePost(id); }});
+  }
+  window.openMoreSheet(p.title || "خيارات الإعلان", items);
+};
+window.openStoreMore=function(storeId, event){
+  if(event){ event.stopPropagation(); event.preventDefault(); }
+  const store=(Array.isArray(allStores)?allStores:[]).find(s=>s.id===storeId);
+  if(!store) return;
+  const me=(typeof auth!=='undefined' && auth) ? auth.currentUser : null;
+  const prof=(typeof myProfile!=='undefined')?myProfile:null;
+  const isAdminUser=(typeof isAdmin!=='undefined' && isAdmin) || (typeof window.isUserAdmin==='function' && window.isUserAdmin(me, prof));
+  const siteOwnerNow=(typeof isSiteOwnerNow==='function')?isSiteOwnerNow(me, prof):false;
+  let isOwnerStore=false;
+  try{
+    isOwnerStore=!!(me && (
+      me.uid===store.ownerUid ||
+      (store.ownerEmail && me.email && me.email.toLowerCase()===String(store.ownerEmail).toLowerCase()) ||
+      (typeof window.getCandidateUids==='function' && window.getCandidateUids(me.uid).includes(store.ownerUid)) ||
+      (typeof isAbdoUser==='function' && isAbdoUser(me.uid) && (isAbdoUser(store.ownerUid) || String(store.ownerUid).startsWith('admin_')))
+    ));
+  }catch(e){}
+  const isHelperNow=!!(me && typeof isStoreHelper==='function' && isStoreHelper(storeId, me.email));
+  const canManage=(typeof window.canUserManageStore==='function')?window.canUserManageStore(store):(isAdminUser||isOwnerStore||isHelperNow);
+  const isRest=isRestaurantStore(store);
+  const items=[];
+  if(isRest){
+    items.push({icon:"💳", label:"الحساب المصرفي", onClick:()=>{ if(typeof window.toggleRestaurantBankSection==='function') window.toggleRestaurantBankSection(); }});
+    const receiptWaNumber=store.receiptPhone||store.phone;
+    if(receiptWaNumber){
+      items.push({icon:"🧾", label:"واصل التحويل", onClick:()=>{ if(typeof window.sendReceiptToSeller==='function') window.sendReceiptToSeller(receiptWaNumber, store.name||'المطعم'); }});
+    }
+    items.push({icon:"📱", label:"رمز QR", onClick:()=>{ if(typeof window.openPrintableStoreQR==='function') window.openPrintableStoreQR(storeId); }});
+    items.push({icon:"📜", label:"طلباتي السابقة", onClick:()=>{ if(typeof window.openFoodOrdersModal==='function') window.openFoodOrdersModal(storeId); }});
+    items.push({icon:"⭐", label:"تقييم المطعم", onClick:()=>{ if(typeof window.openStoreRating==='function') window.openStoreRating(storeId); }});
+    items.push({icon:"🔗", label:"مشاركة رابط المطعم", onClick:()=>{ if(typeof window.copyToClipboard==='function') window.copyToClipboard(window.location.href,'رابط المطعم'); }});
+    if(canManage){
+      items.push({icon:"⚙️", label:"تعديل المطعم", onClick:()=>{ if(typeof window.openEditStore==='function') window.openEditStore(storeId); }});
+      if(store.status==="approved" || isAdminUser){
+        items.push({icon:"➕", label:"إضافة وجبة", onClick:()=>{ if(typeof window.goAddStorePost==='function') window.goAddStorePost(storeId); }});
+      }
+    }
+    if(isAdminUser || isOwnerStore || (typeof isAbdoUser==='function' && isAbdoUser(me && me.uid))){
+      items.push({icon:"🔔", label:"الطلبات الحية", onClick:()=>{ if(typeof window.openRestaurantLiveOrders==='function') window.openRestaurantLiveOrders(storeId); }});
+    }
+  } else {
+    const luxBankDisplay=getStoreBankDisplayInfo(store.bankInfo || {});
+    if(luxBankDisplay.hasBank){
+      items.push({icon:"💳", label:"الحساب المصرفي", onClick:()=>{ if(typeof window.switchLuxStoreTab==='function') window.switchLuxStoreTab('bank'); }});
+    }
+    items.push({icon:"🔗", label:"مشاركة رابط المتجر", onClick:()=>{ if(typeof window.copyToClipboard==='function') window.copyToClipboard(window.location.href,'رابط المتجر'); }});
+    if(canManage){
+      items.push({icon:"⚙️", label:"تعديل المتجر", onClick:()=>{ if(typeof window.openEditStore==='function') window.openEditStore(storeId); }});
+      items.push({icon:"➕", label:"إضافة منتج جديد", onClick:()=>{ if(typeof window.goAddStorePost==='function') window.goAddStorePost(storeId); }});
+    }
+  }
+  // 📥 نقل الإعلانات الفردية إلى المتجر
+  try{
+    const myIndividualCount=(me && (isOwnerStore||isAdminUser)) ? allPosts.filter(p=>p.uid===store.ownerUid && !p.storeId).length : 0;
+    if(myIndividualCount>0 && typeof window.transferMyPostsToStore==='function'){
+      items.push({icon:"📥", label:"نقل إعلاناتي (" + myIndividualCount + ")", onClick:()=>window.transferMyPostsToStore(storeId)});
+    }
+  }catch(e){}
+  // 🗑️ الحذف لمالك الموقع فقط
+  if(siteOwnerNow){
+    items.push({icon:"🗑️", label:isRest?"حذف المطعم":"حذف المتجر", danger:true, onClick:()=>{ if(typeof window.deleteStore==='function') window.deleteStore(storeId); }});
+  }
+  window.openMoreSheet(store.name || (isRest ? "المطعم" : "المتجر"), items);
+};
+
 function renderPosts(){
 
   if(typeof renderStoriesBar === "function") renderStoriesBar();
@@ -8744,6 +8902,9 @@ if(isRestaurantCategory(currentCategory)){
 }
 
 let list=allPosts.filter(p=>{
+
+  // 🛡️ منتجات المتجر/المطعم المحذوف تبقى محفوظة في قاعدة البيانات لكن لا تظهر في الواجهة
+  if(p && p.storeId && typeof storesLoadedInitially !== 'undefined' && storesLoadedInitially && !allStores.some(s=>s.id===p.storeId)) return false;
 
   const status=getStatus(p);
 
@@ -9121,7 +9282,7 @@ if(p.priceType==="contact"){
 const hasPostVideo = !!(p.videoUrl || p.video || (p.specs && p.specs.video_url));
 const postVideoBadge = hasPostVideo ? `<span class="videoCardBadge" onclick="event.stopPropagation();openReelsModal({ postId: '${p.id}' })" style="position:absolute;top:8px;left:8px;background:linear-gradient(135deg,#ec4899,#8b5cf6);color:#fff;font-size:11px;font-weight:900;padding:3px 8px;border-radius:8px;z-index:2;display:flex;align-items:center;gap:4px;box-shadow:0 2px 6px rgba(0,0,0,0.3);cursor:pointer">🎬 فيديو</span>` : "";
 
-return `<div class="card ${cardClass}" data-title="${escapeHtml(p.title||"")}"><div class="imgWrap" onclick="openPost('${p.id}')">${carouselHtml(images)}${dots}${discBadge}${postVideoBadge}<button class="compareCheckbox ${inCompare?'active':''}" onclick="toggleCompare('${p.id}',event)">${inCompare?'✓':'⚖'}</button><button class="favBtn ${fav?'active':''}" onclick="toggleFavorite('${p.id}',event)">${fav?'❤️':'🤍'}</button></div><div class="body"><h4 style="cursor:pointer" onclick="openPost('${p.id}')">${escapeHtml(p.title||"بدون عنوان")}</h4>${priceHTML}${renderCardSpecs(p)}${p.city?`<div class="cityLine">📍 ${escapeHtml(p.city)}</div>`:""}${sellerLineHtml}<div class="meta">${brandTag}<span class="time">${timeAgo(p.createdAt)}</span></div>${viewsLine}${expiryLine}<div class="actions">${contactBtn}${feat}${soldToggle}${edit}${del}${renewBtn}</div></div></div>`;
+return `<div class="card ${cardClass}" data-title="${escapeHtml(p.title||"")}"><div class="imgWrap" onclick="openPost('${p.id}')">${carouselHtml(images)}${dots}${discBadge}${postVideoBadge}<button class="favBtn ${fav?'active':''}" onclick="toggleFavorite('${p.id}',event)">${fav?'❤️':'🤍'}</button></div><div class="body"><h4 style="cursor:pointer" onclick="openPost('${p.id}')">${escapeHtml(p.title||"بدون عنوان")}</h4>${priceHTML}${renderCardSpecs(p)}${p.city?`<div class="cityLine">📍 ${escapeHtml(p.city)}</div>`:""}${sellerLineHtml}<div class="meta">${brandTag}<span class="time">${timeAgo(p.createdAt)}</span></div>${viewsLine}${expiryLine}<div class="actions">${contactBtn}<button class="cardMoreBtn${inCompare?' active':''}" onclick="event.stopPropagation();openCardMore('${p.id}',event)" title="المزيد" aria-label="المزيد" aria-haspopup="menu"><span>⋮</span></button></div></div></div>`;
 
 }).join("");
 
@@ -14313,6 +14474,7 @@ window.syncAllStorePosts = async function(force = false){
       if(!error && Array.isArray(data)){
         data.forEach(sp => {
           const mapped = (typeof objectFromDb === 'function') ? objectFromDb(sp) : sp;
+          if(mapped && mapped.storeId && typeof storesLoadedInitially !== 'undefined' && storesLoadedInitially && !allStores.some(s=>s.id===mapped.storeId)) return;
           const idx = allPosts.findIndex(p => p.id === mapped.id);
           if(idx >= 0) allPosts[idx] = mapped;
           else allPosts.push(mapped);
@@ -15046,7 +15208,7 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
             return `<div id="storeProximityStatusBanner" style="margin-top:8px;padding:8px 12px;border-radius:10px;background:#f8fafc;border:1px solid #e2e8f0;color:#475569;font-size:12px;font-weight:700">📍 موقع المطعم: <b>${escapeHtml(sCity)}</b> — يتم التحقق من مدينتك عند إرسال الطلب لمنع الطلبيات الوهمية</div>`;
           })()}
 
-          <!-- الصف الأول: أزرار التواصل المباشر والطلب والحساب المصرفي والمشاركة -->
+          <!-- الصف الرئيسي: اتصال للطلب + دردشة + قائمة المزيد ⋮ -->
           <div class="storeActionRowPrimary" style="margin-top:10px">
             ${storeCallNumber ? `
               <a href="tel:${formatCallPhone(storeCallNumber)}" class="storeActionBtn btnCall" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(storeCallNumber)}','${escapeHtml(store.id)}','store')">
@@ -15062,49 +15224,10 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
               </button>
             ` : ''}
 
-            <button id="btnRestToggleBank" onclick="toggleRestaurantBankSection()" class="storeActionBtn btnBank">
-              <span>💳</span>
-              <span>الحساب المصرفي</span>
+            <button type="button" class="storeActionBtn btnMore" onclick="openStoreMore('${escapeHtml(store.id)}',event)" aria-haspopup="menu" aria-label="المزيد">
+              <span>⋮</span>
+              <span>المزيد</span>
             </button>
-
-            ${receiptWaNumber ? `
-              <button onclick="sendReceiptToSeller('${escapeHtml(receiptWaNumber)}','${escapeHtml(store.name||'المطعم')}')" class="storeActionBtn btnReceipt">
-                <span>🧾</span>
-                <span>واصل التحويل</span>
-              </button>
-            ` : ''}
-
-            <button onclick="copyToClipboard(window.location.href,'رابط المطعم')" class="storeActionBtn btnShare" title="مشاركة رابط المطعم">
-              <span>🔗</span>
-            </button>
-          </div>
-
-          <!-- الصف الثاني: تحته وجنبه (رمز QR، طلباتي السابقة، تقييم، وأدوات إدارة المطعم) -->
-          <div class="storeActionRowSecondary">
-            <button class="storeToolBtn qrBtn" onclick="openPrintableStoreQR('${escapeHtml(store.id)}')">
-              <span>📱</span>
-              <span>رمز QR</span>
-            </button>
-
-            <button class="storeToolBtn" onclick="openFoodOrdersModal('${store.id}')">
-              <span>📜</span>
-              <span>طلباتي السابقة</span>
-            </button>
-
-            <button class="storeToolBtn" onclick="openStoreRating('${store.id}')">
-              <span>⭐</span>
-              <span>تقييم</span>
-            </button>
-
-            ${canManageStore?`<button class="storeToolBtn" onclick="openEditStore('${store.id}')">⚙️ تعديل المطعم</button>`:""}
-
-            ${(canManageStore && (store.status==="approved" || isAdminUser))?`<button class="storeToolBtn toolBtnPrimary" onclick="goAddStorePost('${store.id}')">➕ إضافة وجبة</button>`:""}
-
-            ${(store.category === "المطاعم والمأكولات" && (isAdminUser || isOwnerStore || (typeof isAbdoUser === "function" && isAbdoUser(auth.currentUser?.uid))))?`<button class="storeToolBtn toolBtnAlert" onclick="openRestaurantLiveOrders('${store.id}')">🔔 الطلبات الحية</button>`:""}
-
-            ${(isAdminUser||isOwnerStore||canManageStore)?`<button class="storeToolBtn" style="color:#ef4444;border-color:#fca5a5;font-weight:800" onclick="deleteStore('${store.id}')">🗑️ حذف المطعم</button>`:""}
-
-            ${transferBtn}
           </div>
 
           <!-- بطاقة بيانات الحساب المصرفي للمطعم (مدمجة ومصغرة وأنيقة) -->
@@ -15356,7 +15479,7 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
           <div style="font-size:11.5px;color:var(--muted);background:var(--card);border:1px solid var(--border);padding:5px 12px;border-radius:10px">🚚 <b style="color:var(--text)">شحن وتوصيل لكافة مدن ليبيا</b></div>
         </div>
 
-        <!-- الصف الأول: أزرار التواصل المباشر والحساب المصرفي والمشاركة -->
+        <!-- الصف الرئيسي: تواصل مباشر + قائمة المزيد ⋮ -->
         <div class="storeActionRowPrimary">
           ${cleanStorePhone ? `
             <button onclick="event.stopPropagation();openStoreWhatsapp('${escapeHtml(cleanStorePhone)}')" class="storeActionBtn btnWhatsapp">
@@ -15376,27 +15499,11 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
             </button>
           ` : ''}
 
-          ${hasBank ? `
-            <button id="luxTopBtnBank" onclick="switchLuxStoreTab('bank')" class="storeActionBtn btnBank btnBankCompact" title="الحساب المصرفي">
-              <span>💳</span>
-              <span>الحساب المصرفي</span>
-            </button>
-          ` : ''}
-
-          <button onclick="copyToClipboard(window.location.href,'رابط المتجر')" class="storeActionBtn btnShare" title="مشاركة رابط المتجر">
-            <span>🔗</span>
+          <button type="button" class="storeActionBtn btnMore" onclick="openStoreMore('${escapeHtml(store.id)}',event)" aria-haspopup="menu" aria-label="المزيد">
+            <span>⋮</span>
+            <span>المزيد</span>
           </button>
         </div>
-
-        ${canManageStore ? `
-          <!-- أدوات إدارة المتجر (للمالك والأدمن فقط) -->
-          <div class="storeActionRowSecondary">
-            ${transferBtn}
-            <button onclick="openEditStore('${store.id}')" class="storeToolBtn">⚙️ تعديل المتجر</button>
-            <button onclick="goAddStorePost('${store.id}')" class="storeToolBtn toolBtnPrimary">➕ إضافة منتج جديد</button>
-            ${(isAdminUser || isOwnerStore) ? `<button onclick="deleteStore('${store.id}')" class="storeToolBtn" style="color:#ef4444;border-color:#fca5a5;font-weight:800">🗑️ حذف المتجر</button>` : ''}
-          </div>
-        ` : ''}
 
         <!-- Dynamic Segmented Navigation Tabs -->
         ${tabsTrackHtml}
@@ -16614,7 +16721,7 @@ function renderStoresModeration(){
 
     const badgeHTML=isRest?`<span class="restaurantBadge">🍽️ مطعم</span>`:`<span class="storeBadge">🏢 شركة/متجر</span>`;
 
-    return `<div style="border:${border};border-radius:14px;padding:12px;margin-bottom:14px;background:${bg}"><div style="font-size:12px;font-weight:800;margin-bottom:8px">${label} · 📦 ${count} منتج · ${badgeHTML} ${s.verified?'· <span style="color:#1877F2">✓ موثق</span>':''}</div><div style="display:flex;gap:12px;align-items:center">${logo}<div style="flex:1"><div style="font-weight:800;font-size:16px">${escapeHtml(s.name)} ${verifiedBadge}</div><div style="font-size:12px;color:var(--muted);margin-top:4px">📁 ${escapeHtml(s.category)} · 📍 ${escapeHtml(s.city)}</div></div></div><div style="background:#fff;padding:10px;border-radius:10px;margin-top:10px;font-size:13px;line-height:1.8;border:1px solid var(--border)">${escapeHtml(s.description||"لا يوجد وصف")}</div><div style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.7">👤 ${escapeHtml(s.ownerUsername?"@"+s.ownerUsername:(s.ownerMemberNo?"#"+s.ownerMemberNo:"—"))} · 💬 واتساب: ${escapeHtml(s.phone||"")}${s.callPhone?" · 📞 هاتف: "+escapeHtml(s.callPhone):""}${s.ownerEmail?" · 📧 "+escapeHtml(s.ownerEmail):" · 📧 الإيميل: <i>فارغ</i>"} · ⏰ ${timeAgo(s.createdAt)}${s.deliveryCompany?"<br>🛵 التوصيل: "+escapeHtml(s.deliveryCompany):""}${s.rejectReason?"<br>📝 <b>سبب الرفض:</b> "+escapeHtml(s.rejectReason):""}${s.receiptPhone?"<br>🧾 واتساب الإيصالات: "+escapeHtml(s.receiptPhone):""}</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:12px">${s.status!=="approved"?`<button onclick="approveStore('${s.id}')" style="padding:10px;border:none;border-radius:9px;background:#16a34a;color:#fff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">✅ موافقة</button>`:""}${s.status!=="rejected"?`<button onclick="rejectStore('${s.id}')" style="padding:10px;border:none;border-radius:9px;background:#f59e0b;color:#3a2500;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">🚫 رفض</button>`:""}<button onclick="openStore('${s.id}',false,'categories')" style="padding:10px;border:none;border-radius:9px;background:#0284c7;color:#fff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">👁️ عرض المتجر</button><button onclick="openStore('${s.id}',false,'categories');setTimeout(()=>goAddStorePost('${s.id}'),300)" style="padding:10px;border:none;border-radius:9px;background:linear-gradient(135deg,#f59e0b,#fbbf24);color:#3a2500;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">➕ إضافة منتج/وجبة</button><button onclick="toggleStoreVerify('${s.id}')" style="padding:10px;border:none;border-radius:9px;background:${s.verified?'#8a93a3':'#1877F2'};color:#fff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">${s.verified?'✕ إلغاء توثيق':'✓ توثيق'}</button><button onclick="deleteStore('${s.id}')" style="padding:10px;border:none;border-radius:9px;background:#e5484d;color:#fff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">🗑️ حذف</button></div></div>`;
+    return `<div style="border:${border};border-radius:14px;padding:12px;margin-bottom:14px;background:${bg}"><div style="font-size:12px;font-weight:800;margin-bottom:8px">${label} · 📦 ${count} منتج · ${badgeHTML} ${s.verified?'· <span style="color:#1877F2">✓ موثق</span>':''}</div><div style="display:flex;gap:12px;align-items:center">${logo}<div style="flex:1"><div style="font-weight:800;font-size:16px">${escapeHtml(s.name)} ${verifiedBadge}</div><div style="font-size:12px;color:var(--muted);margin-top:4px">📁 ${escapeHtml(s.category)} · 📍 ${escapeHtml(s.city)}</div></div></div><div style="background:#fff;padding:10px;border-radius:10px;margin-top:10px;font-size:13px;line-height:1.8;border:1px solid var(--border)">${escapeHtml(s.description||"لا يوجد وصف")}</div><div style="font-size:12px;color:var(--muted);margin-top:8px;line-height:1.7">👤 ${escapeHtml(s.ownerUsername?"@"+s.ownerUsername:(s.ownerMemberNo?"#"+s.ownerMemberNo:"—"))} · 💬 واتساب: ${escapeHtml(s.phone||"")}${s.callPhone?" · 📞 هاتف: "+escapeHtml(s.callPhone):""}${s.ownerEmail?" · 📧 "+escapeHtml(s.ownerEmail):" · 📧 الإيميل: <i>فارغ</i>"} · ⏰ ${timeAgo(s.createdAt)}${s.deliveryCompany?"<br>🛵 التوصيل: "+escapeHtml(s.deliveryCompany):""}${s.rejectReason?"<br>📝 <b>سبب الرفض:</b> "+escapeHtml(s.rejectReason):""}${s.receiptPhone?"<br>🧾 واتساب الإيصالات: "+escapeHtml(s.receiptPhone):""}</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:12px">${s.status!=="approved"?`<button onclick="approveStore('${s.id}')" style="padding:10px;border:none;border-radius:9px;background:#16a34a;color:#fff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">✅ موافقة</button>`:""}${s.status!=="rejected"?`<button onclick="rejectStore('${s.id}')" style="padding:10px;border:none;border-radius:9px;background:#f59e0b;color:#3a2500;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">🚫 رفض</button>`:""}<button onclick="openStore('${s.id}',false,'categories')" style="padding:10px;border:none;border-radius:9px;background:#0284c7;color:#fff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">👁️ عرض المتجر</button><button onclick="openStore('${s.id}',false,'categories');setTimeout(()=>goAddStorePost('${s.id}'),300)" style="padding:10px;border:none;border-radius:9px;background:linear-gradient(135deg,#f59e0b,#fbbf24);color:#3a2500;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">➕ إضافة منتج/وجبة</button><button onclick="toggleStoreVerify('${s.id}')" style="padding:10px;border:none;border-radius:9px;background:${s.verified?'#8a93a3':'#1877F2'};color:#fff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">${s.verified?'✕ إلغاء توثيق':'✓ توثيق'}</button>${(typeof isSiteOwnerNow === "function" && isSiteOwnerNow(auth.currentUser, myProfile)) ? `<button onclick="deleteStore('${s.id}')" style="padding:10px;border:none;border-radius:9px;background:#e5484d;color:#fff;font-family:inherit;font-size:13px;font-weight:800;cursor:pointer">🗑️ حذف</button>` : ""}</div></div>`;
 
   }).join("");
 
@@ -16627,40 +16734,33 @@ window.rejectStore=async(id)=>{if(!isAdmin)return;const reason=prompt("سبب ا
 window.deleteStore=async(id)=>{
 
   const me=auth.currentUser;
-  const prof=(typeof myProfile!=='undefined')?myProfile:null;
-  const isAdminNow = (typeof isAdmin !== 'undefined' && isAdmin) || (typeof window.isUserAdmin === 'function' && window.isUserAdmin(me, prof));
-  const store=allStores.find(s=>s.id===id);
-  if(!store){showToast("❌ المتجر غير موجود","error");return;}
-  const isOwner = me && (typeof window.canUserManageStore === 'function' && window.canUserManageStore(store));
 
-  if(!isAdminNow && !isOwner){
-    showToast("❌ عذراً، حذف المتجر متاح للإدارة أو لصاحب المتجر فقط","error");
+  const prof=(typeof myProfile!=='undefined')?myProfile:null;
+
+  const siteOwnerNow=(typeof isSiteOwnerNow==='function')?isSiteOwnerNow(me, prof):false;
+
+  const store=allStores.find(s=>s.id===id);
+
+  if(!store){showToast("❌ المتجر غير موجود","error");return;}
+
+  // 🔒 حذف المتجر/المطعم متاح فقط لمالك الموقع (وليس لصاحب المطعم أو المتجر)
+  if(!siteOwnerNow){
+    showToast("❌ حذف المتجر/المطعم متاح فقط لمالك الموقع — تواصل مع الإدارة لطلب الحذف","error");
     return;
   }
 
   const count=allPosts.filter(p=>p.storeId===id).length;
 
-  if(!confirm(`⚠️ تأكيد الحذف النهائي:\n\n🏪 ${store.name}\n📦 سيتم حذف المتجر وجميع إعلاناته (${count} إعلان/وجبة)\n\nهل أنت متأكد؟`)) return;
+  if(!confirm(`⚠️ تأكيد الحذف النهائي:\n\n🏪 ${store.name}\n📦 منتجات المتجر (${count} إعلان/وجبة) لن تُحذف من قاعدة البيانات وتبقى محفوظة\n\nهل أنت متأكد؟`)) return;
 
   const c=prompt('اكتب "حذف" للتأكيد النهائي:');
 
   if(c!=="حذف"){showToast("تم إلغاء عملية الحذف","info");return;}
 
   try{
-    showToast("⏳ جاري حذف المتجر ومنتجاته...", "info");
-    let okP=0;
+    showToast("⏳ جاري حذف المتجر (مع الحفاظ على منتجاته)...", "info");
 
-    // 1. حذف الإعلانات من Supabase ومن Firestore
-    try {
-      const sb = window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
-      if(sb){
-        await sb.from("posts").delete().eq("store_id", id);
-      }
-    } catch(sbe){ console.warn("Supabase posts delete error:", sbe); }
-
-    for(const p of allPosts.filter(p=>p.storeId===id)){
-      try{await deleteDoc(doc(db,"posts",p.id));okP++;}catch(e){}
-    }
+    // 1. 🛡️ منتجات المتجر/المطعم لا تُحذف أبداً — يتم حذف سجل المتجر فقط
 
     // 2. حذف المتجر من Supabase ومن Firestore
     try {
@@ -16680,7 +16780,7 @@ window.deleteStore=async(id)=>{
       prof.storeId = null;
     }
 
-    // 4. تحديث الذاكرة فوراً
+    // 4. تحديث الذاكرة فوراً (إخفاء منتجات المتجر من الواجهة فقط دون حذفها من قاعدة البيانات)
     allStores = allStores.filter(s => s.id !== id);
     allPosts = allPosts.filter(p => p.storeId !== id);
 
@@ -16702,7 +16802,7 @@ window.deleteStore=async(id)=>{
       if(typeof closeOverlay === 'function') closeOverlay();
     }
 
-    showToast(`✅ تم حذف المتجر بنجاح (+ ${okP} وجبة/منتج)`,"success");
+    showToast(`✅ تم حذف المتجر بنجاح (منتجاته محفوظة في قاعدة البيانات)`,"success");
 
     if(typeof renderStoresModeration === 'function') renderStoresModeration();
     if(typeof renderStoresDirect === 'function') renderStoresDirect();
@@ -27375,6 +27475,12 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
         </div>`;
 
+    } else if(!audioSrc){
+
+      // نسخة الكاش المحلي للرسائل الصوتية (بدون بيانات الصوت) — نعرضها كرسالة صوتية لا كنص خام
+
+      bodyHtml = `<div style="display:flex;align-items:center;gap:8px;opacity:.85"><span style="font-size:20px">🎙️</span><span style="font-weight:800;font-size:12.5px">رسالة صوتية</span></div>`;
+
     } else {
 
       bodyHtml = escapeHtml(msgBodyText);
@@ -27440,6 +27546,8 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 async function _loadChatIntoBox(convId, loadSeq){
 
   cancelChatSelection();
+
+  const _loadStartedAt = Date.now();
 
   const box = document.getElementById("chatMessagesBox");
 
@@ -27559,11 +27667,13 @@ async function _loadChatIntoBox(convId, loadSeq){
     }
 
     // الحفاظ على أي فقاعات قيد الإرسال أو وصلت لحظياً أثناء التحميل
-    const pendingTempBubbles = Array.from(box.querySelectorAll('.chatBubble[data-temp="1"]'));
+    const _existingBubbles = Array.from(box.querySelectorAll('.chatBubble'));
+    const pendingTempBubbles = _existingBubbles.filter(b => b.getAttribute('data-temp') === '1');
 
     const data = Array.from(mergedMap.values()).sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0));
 
-    if(data.length === 0 && pendingTempBubbles.length === 0){
+    const _hasRecentConfirmed = _existingBubbles.some(b => b.getAttribute("data-temp") !== "1" && (Number(b.getAttribute("data-created-at")) || 0) >= _loadStartedAt - 5 * 60 * 1000);
+    if(data.length === 0 && pendingTempBubbles.length === 0 && !_hasRecentConfirmed){
 
       box.innerHTML = `
 
@@ -27610,9 +27720,10 @@ async function _loadChatIntoBox(convId, loadSeq){
       }
     }
 
-    box.innerHTML = "";
-
-    unique.forEach(m => _appendBubble(box, m, myUid, false, otherReadTime));
+    // نبني المحتوى الجديد في حاوية منفصلة ثم نستبدل محتوى الصندوق دفعة واحدة
+    // حتى لا تختفي الرسائل أو الصوتيات لحظياً أثناء إعادة التحميل
+    const _holder = document.createElement("div");
+    unique.forEach(m => _appendBubble(_holder, m, myUid, false, otherReadTime));
 
     // إعادة إرفاق أي رسالة ما زالت قيد الإرسال إذا لم تؤكد بعد في الجدول
     pendingTempBubbles.forEach(tb => {
@@ -27620,9 +27731,40 @@ async function _loadChatIntoBox(convId, loadSeq){
       const tbTime = Number(tb.getAttribute("data-created-at")) || 0;
       const alreadyConfirmed = unique.some(m => (m.text || "").trim() === tbText && Math.abs((Number(m.created_at) || 0) - tbTime) <= 60000);
       if(!alreadyConfirmed){
-        box.appendChild(tb);
+        _holder.appendChild(tb);
       }
     });
+
+    // الحفاظ على الرسائل التي تأكد إرسالها/وصلت أثناء التحميل ولم تكن ضمن نتيجة الجلب
+    // (وإلا اختفت لحظة التحديث ثم عادت عند وصول البث أو الفحص التالي)
+    try {
+      const _shownIds = new Set();
+      const _shownKeys = new Set();
+      _holder.querySelectorAll('.chatBubble').forEach(b => {
+        const bid = b.getAttribute('data-msg-id'); if(bid) _shownIds.add(String(bid));
+        const bk = b.getAttribute('data-msg-key'); if(bk) _shownKeys.add(bk);
+      });
+      _existingBubbles.forEach(eb => {
+        if(eb.getAttribute('data-temp') === '1') return;
+        if(eb.parentNode !== box) return;
+        const bid = eb.getAttribute('data-msg-id');
+        const bkey = eb.getAttribute('data-msg-key');
+        if(bid && _shownIds.has(String(bid))) return;
+        if(bkey && _shownKeys.has(bkey)) return;
+        if(bid && hiddenIdsSet.has(Number(bid))) return;
+        const bTs = Number(eb.getAttribute('data-created-at')) || 0;
+        if(bTs && bTs >= _loadStartedAt - 5 * 60 * 1000){
+          _holder.appendChild(eb);
+          if(bid) _shownIds.add(String(bid));
+          if(bkey) _shownKeys.add(bkey);
+        }
+      });
+    } catch(e){}
+
+    const _frag = document.createDocumentFragment();
+    while(_holder.firstChild) _frag.appendChild(_holder.firstChild);
+    if(typeof box.replaceChildren === 'function') box.replaceChildren(_frag);
+    else { box.innerHTML = ""; box.appendChild(_frag); }
 
     box.scrollTop = box.scrollHeight;
     requestAnimationFrame(() => { if(box) box.scrollTop = box.scrollHeight; });
@@ -28244,6 +28386,9 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     // ⚡ فحص احتياطي لحظي فائق السرعة كل ثانية واحدة لضمان عدم تأخر أي رسالة
   let _lastKnownMsgTs = Date.now() - 60000;
   let _lastReadCheckCounter = 0;
+  // 🧠 تذكّر الرسائل التي تم جلبها سابقاً حتى لا تُعاد تنزيلها كل ثانية (خاصة الرسائل الصوتية الكبيرة)
+  const _pollSeenIds = new Set();
+  let _pollIdFilterOff = false;
 
   _chatPollInterval = setInterval(async () => {
     if(!window._activeChat || window._activeChat.convId !== convId) {
@@ -28256,20 +28401,33 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     try {
       // 1. جلب الرسائل الأحدث عبر conv_id أو الزوج المباشر وتمريرها للمعالج الموحد
       const pollSince = Math.max(0, _lastKnownMsgTs - 2000);
+      const _seenIdList = Array.from(_pollSeenIds).slice(-40);
+      const _skipSeenPoll = (q) => {
+        try {
+          if(_pollIdFilterOff || !_seenIdList.length) return q;
+          return q.not("id", "in", "(" + _seenIdList.map(x => '"' + String(x).replace(/"/g, "") + '"').join(",") + ")");
+        } catch(e){ return q; }
+      };
       const pollQueries = [
-        sb.from("chat_messages").select("*").in("conv_id", activeRoomIds).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(30)
+        _skipSeenPoll(sb.from("chat_messages").select("*").in("conv_id", activeRoomIds)).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(30)
       ];
       if(myCandUids.length && targetCandUids.length){
         pollQueries.push(
-          sb.from("chat_messages").select("*").in("sender_uid", targetCandUids).in("receiver_uid", myCandUids).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20),
-          sb.from("chat_messages").select("*").in("sender_uid", myCandUids).in("receiver_uid", targetCandUids).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20)
+          _skipSeenPoll(sb.from("chat_messages").select("*").in("sender_uid", targetCandUids).in("receiver_uid", myCandUids)).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20),
+          _skipSeenPoll(sb.from("chat_messages").select("*").in("sender_uid", myCandUids).in("receiver_uid", targetCandUids)).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20)
         );
       }
       const pollResults = await Promise.all(pollQueries);
+      // في حال رفض الفلتر لأي سبب: عطّله مرة واحدة وأعد المحاولة في الدورة القادمة بدون فلتر
+      if(pollResults.some(r => r && r.error)){
+        if(!_pollIdFilterOff){ _pollIdFilterOff = true; _pollSeenIds.clear(); }
+        return;
+      }
       const allLatest = [];
       const seenPoll = new Set();
       pollResults.forEach(r => {
         (r?.data || []).forEach(m => {
+          if(m && m.id != null) _pollSeenIds.add(String(m.id));
           const mk = m.id ? ("id_" + m.id) : (String(m.created_at || "") + "_" + String(m.sender_uid || ""));
           if(!seenPoll.has(mk)){
             seenPoll.add(mk);
@@ -28277,6 +28435,10 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
           }
         });
       });
+      if(_pollSeenIds.size > 80){
+        const _it = _pollSeenIds.values();
+        while(_pollSeenIds.size > 60){ _pollSeenIds.delete(_it.next().value); }
+      }
       allLatest.sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0));
 
       if(allLatest.length > 0){
@@ -38070,8 +38232,19 @@ window.getBlockRelation = async function(otherUid, refresh){
 window.guardChatNotBlocked = async function(){
   const ac = window._activeChat;
   if(!ac || !ac.targetUid) return false;
-  const rel = await window.getBlockRelation(ac.targetUid, true);
-  if(!rel) return false;
+  // ⚡ فحص فوري من الذاكرة (بدون انتظار الشبكة) حتى تظهر الرسالة لحظياً
+  const rel = window.getBlockRelationSync(ac.targetUid);
+  if(!rel){
+    // تحديث قائمة الحظر في الخلفية دون تعطيل الإرسال
+    try {
+      if(typeof window.loadMyBlocks === 'function'){
+        Promise.resolve(window.loadMyBlocks()).then(() => {
+          if(window._activeChat && _blockCanonUid(window._activeChat.targetUid) === _blockCanonUid(ac.targetUid) && typeof window.refreshChatBlockState === 'function') window.refreshChatBlockState(false);
+        }).catch(()=>{});
+      }
+    } catch(e){}
+    return false;
+  }
   if(typeof window.refreshChatBlockState === 'function') window.refreshChatBlockState(false);
   showToast(rel === 'blocked_me'
     ? "🚫 تم حظرك — لا يمكنك إرسال رسائل إلى هذا المستخدم"
@@ -38080,8 +38253,18 @@ window.guardChatNotBlocked = async function(){
 };
 
 window.guardChatCallNotBlocked = async function(targetUid){
-  const rel = await window.getBlockRelation(targetUid, true);
-  if(!rel) return false;
+  // ⚡ فحص فوري من الذاكرة + تحديث خلفي
+  const rel = window.getBlockRelationSync(targetUid);
+  if(!rel){
+    try {
+      if(typeof window.loadMyBlocks === 'function'){
+        Promise.resolve(window.loadMyBlocks()).then(() => {
+          if(window._activeChat && _blockCanonUid(window._activeChat.targetUid) === _blockCanonUid(targetUid) && typeof window.refreshChatBlockState === 'function') window.refreshChatBlockState(false);
+        }).catch(()=>{});
+      }
+    } catch(e){}
+    return false;
+  }
   if(window._activeChat && _blockCanonUid(window._activeChat.targetUid) === _blockCanonUid(targetUid) && typeof window.refreshChatBlockState === 'function'){
     window.refreshChatBlockState(false);
   }
