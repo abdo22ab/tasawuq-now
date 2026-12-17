@@ -958,7 +958,7 @@ function renderStoresList(){
         ${s.status!=="approved"?`<button class="approve" onclick="approveOneStore('${s.id}')">✅ موافقة</button>`:""}
         ${s.status!=="rejected"?`<button class="reject" onclick="rejectOneStore('${s.id}')">🚫 رفض</button>`:""}
         <button class="view" onclick="window.open('https://tasawuqnow.com/#store-${s.id}','_blank')">👁️ عرض</button>
-        <button class="delete" onclick="deleteOneStore('${s.id}')">🗑️ حذف</button>
+        ${isSuperAdminUser(currentUser)?`<button class="delete" onclick="deleteOneStore('${s.id}')">🗑️ حذف</button>`:""}
       </div>
       <button class="btn btn-warning" style="width:100%;margin-top:6px;font-weight:700" onclick="window.open('https://tasawuqnow.com/#store-${s.id}','_blank')">➕ إضافة منتجات / وجبات لهذا المتجر</button>
       <button class="btn btn-blue" style="width:100%;margin-top:6px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px" onclick="openAdminStoreStaffModal('${s.id}')">👥 مشرفي وأدمنز المتجر (${(s.helpers||[]).length})</button>
@@ -1095,17 +1095,19 @@ window.rejectOneStore=async(id)=>{
   try{await updateDoc(doc(db,"stores",id),{status:"rejected",rejectReason:reason||"مرفوض",rejectedAt:Date.now()});alert("✅");}catch(e){alert("خطأ: "+e.message);}
 };
 window.deleteOneStore=async(id)=>{
+  // 🔒 حذف المتجر/المطعم متاح فقط لمالك الموقع
+  if(!isSuperAdminUser(currentUser)){alert("❌ حذف المتجر/المطعم متاح فقط لمالك الموقع");return;}
   const store=allStoresCache.find(s=>s.id===id);
   if(!store)return;
-  if(!confirm(`⚠️ حذف نهائي\n\n🏪 ${store.name}\nلا يمكن التراجع!`))return;
+  const count=allPostsCache.filter(p=>p.storeId===id).length;
+  if(!confirm(`⚠️ حذف المتجر\n\n🏪 ${store.name}\n📦 منتجاته (${count}) لن تُحذف من قاعدة البيانات وتبقى محفوظة\n\nلا يمكن التراجع عن حذف المتجر!`))return;
   const c=prompt('اكتب "حذف" للتأكيد:');
   if(c!=="حذف"){alert("تم الإلغاء");return;}
   try{
-    let ok=0;
-    for(const p of allPostsCache.filter(p=>p.storeId===id)){try{await deleteDoc(doc(db,"posts",p.id));ok++;}catch(e){}}
+    // 🛡️ منتجات المتجر/المطعم لا تُحذف أبداً — يتم حذف سجل المتجر فقط
     await deleteDoc(doc(db,"stores",id));
     if(store.ownerUid){try{await updateDoc(doc(db,"profiles",store.ownerUid),{storeId:null});}catch(e){}}
-    alert(`✅ تم الحذف + ${ok} منتج`);
+    alert(`✅ تم حذف المتجر (منتجاته محفوظة في قاعدة البيانات: ${count})`);
   }catch(e){alert("خطأ: "+e.message);}
 };
 window.verifyStore=async(id)=>{
@@ -1229,6 +1231,8 @@ window.submitStoreFromAdmin=async()=>{
 
 /* ===== Expired ===== */
 function isPostExpired(p){
+  // 🛡️ منتجات المتاجر والمطاعم (storeId) لا تنتهي أبداً ولا تُحذف تلقائياً
+  if(p && (p.storeId || p.store_id || p.isStore || p.is_store)) return false;
   const exp=p.expiresAt || (p.createdAt?p.createdAt+30*24*60*60*1000:null);
   if(!exp)return false;
   return exp<Date.now();
@@ -1266,7 +1270,11 @@ function renderExpiredList(){
   }).join("");
   box.innerHTML=toolbar+items;
 }
-window.deleteExpiredOne=async(id)=>{if(!confirm("حذف نهائي؟"))return;try{await deleteDoc(doc(db,"posts",id));alert("✅");}catch(e){alert("خطأ: "+e.message);}};
+window.deleteExpiredOne=async(id)=>{
+  const target=allPostsCache.find(x=>x.id===id);
+  if(target && (target.storeId || target.store_id || target.isStore || target.is_store)){alert("🛡️ هذا منتج متجر/مطعم ولا يمكن حذفه من قائمة المنتهية");return;}
+  if(!confirm("حذف نهائي؟"))return;try{await deleteDoc(doc(db,"posts",id));alert("✅");}catch(e){alert("خطأ: "+e.message);}
+};
 window.deleteAllExpiredPosts=async()=>{
   const expired=allPostsCache.filter(isPostExpired);
   if(expired.length===0){alert("لا توجد");return;}
@@ -1278,7 +1286,10 @@ window.deleteAllExpiredPosts=async()=>{
   alert(`✅ ${ok}`);
 };
 window.deleteAutoReady=async()=>{
-  const ready=allPostsCache.filter(p=>{const exp=p.expiresAt||(p.createdAt+30*24*60*60*1000);return Date.now()>exp+7*24*60*60*1000;});
+  const ready=allPostsCache.filter(p=>{
+    if(p && (p.storeId || p.store_id || p.isStore || p.is_store)) return false;
+    const exp=p.expiresAt||(p.createdAt+30*24*60*60*1000);return Date.now()>exp+7*24*60*60*1000;
+  });
   if(ready.length===0){alert("لا توجد");return;}
   if(!confirm(`حذف ${ready.length}؟`))return;
   let ok=0;
