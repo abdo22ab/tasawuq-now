@@ -29,7 +29,7 @@ import {
   objectFromDb,
   ai,
   getGenerativeModel
-} from "./supabase-adapter.js?v=8";
+} from "./supabase-adapter.js?v=9";
 
 var _chatPushUnsub = null;
 var deleteCountdownTimer = null;
