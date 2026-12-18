@@ -29,7 +29,7 @@ import {
   objectFromDb,
   ai,
   getGenerativeModel
-} from "./supabase-adapter.js?v=11";
+} from "./supabase-adapter.js?v=12";
 
 var _chatPushUnsub = null;
 var deleteCountdownTimer = null;
@@ -8751,8 +8751,10 @@ window.openCardMore=function(id, event){
   items.push({icon: inCompare?"✅":"⚖️", label: inCompare?"إزالة من المقارنة":"أضف إلى المقارنة", onClick: ()=>{ if(typeof window.toggleCompare==="function") window.toggleCompare(id); }});
   if(canDelete){
     items.push({icon:"✏️", label:"تعديل الإعلان", onClick: ()=>{ if(typeof window.editPost==="function") window.editPost(id); }});
-    if(!isSold) items.push({icon:"🔄", label:"تجديد 30 يوم", onClick: ()=>{ if(typeof window.renewPost==="function") window.renewPost(id); }});
-    items.push({icon:isSold?"↩️":"✅", label:isSold?"إلغاء (تم البيع)":"تم البيع", onClick: ()=>{ if(typeof window.toggleSold==="function") window.toggleSold(id); }});
+    const _moreStore = p.storeId ? ((Array.isArray(allStores)?allStores:[]).find(s=>s.id===p.storeId)||null) : null;
+    const _moreIsRestaurant = _moreStore ? isRestaurantStore(_moreStore) : (typeof isRestaurantCategory === "function" && isRestaurantCategory(p.category));
+    if(!isSold && !isStoreProduct(p)) items.push({icon:"🔄", label:"تجديد 30 يوم", onClick: ()=>{ if(typeof window.renewPost==="function") window.renewPost(id); }});
+    if(!_moreIsRestaurant) items.push({icon:isSold?"↩️":"✅", label:isSold?"إلغاء (تم البيع)":"تم البيع", onClick: ()=>{ if(typeof window.toggleSold==="function") window.toggleSold(id); }});
   }
   if(isAdmin){
     const featNow = (typeof isPostFeatured === "function") && isPostFeatured(p);
@@ -9203,9 +9205,9 @@ const edit=canDelete?`<button class="iconBtn2 editBtn" onclick="editPost('${p.id
 
 const del=canDelete?`<button class="iconBtn2 delBtn" onclick="deletePost('${p.id}')">🗑️</button>`:"";
 
-const renewBtn=canDelete && !isSold?`<button class="iconBtn2 renewBtn" onclick="renewPost('${p.id}',event)" title="تجديد 30 يوم">🔄</button>`:"";
+const renewBtn=canDelete && !isSold && !isStoreProduct(p)?`<button class="iconBtn2 renewBtn" onclick="renewPost('${p.id}',event)" title="تجديد 30 يوم">🔄</button>`:"";
 
-const soldToggle=canDelete?`<button class="iconBtn2 soldBtn" onclick="toggleSold('${p.id}',event)" title="${isSold?'إلغاء البيع':'تم البيع'}">${isSold?'↩️':'✅'}</button>`:"";
+const soldToggle=canDelete&&!isRestaurantPost?`<button class="iconBtn2 soldBtn" onclick="toggleSold('${p.id}',event)" title="${isSold?'إلغاء البيع':'تم البيع'}">${isSold?'↩️':'✅'}</button>`:"";
 
 const feat=isAdmin?`<button class="iconBtn2 featBtn ${isPostFeatured(p)?'on':''}" onclick="toggleFeatured('${p.id}',event)">${isPostFeatured(p)?'⭐':'☆'}</button>`:"";
 
@@ -9328,7 +9330,9 @@ window.openPost = async (id, skipHistory) => {
                     (window.myProfile && window.myProfile.id === p.uid);
     const isMyStorePost = (typeof myStore !== 'undefined' && myStore && p.storeId === myStore.id);
     const expired = isExpired(p);
-    const isSold = !!p.sold;
+    const postStore = (p.storeId && Array.isArray(allStores)) ? allStores.find(s => s.id === p.storeId) : null;
+    const isRestaurantPost = postStore ? isRestaurantStore(postStore) : isRestaurantCategory(p.category);
+    const isSold = !!p.sold && !isRestaurantPost;
     const wanted = isWanted(p);
 
     // لا يتم منع فتح الإعلان إلا إذا كان مرفوضاً صراحة لغير صاحبه
@@ -9356,9 +9360,6 @@ window.openPost = async (id, skipHistory) => {
       ? `<div class="pDesc">${escapeHtml(p.description)}</div>`
       : `<div class="pDesc" style="color:var(--muted)">لا يوجد وصف مضاف لهذا الإعلان.</div>`;
 
-    const postStore = (p.storeId && Array.isArray(allStores)) ? allStores.find(s => s.id === p.storeId) : null;
-    const isRestaurantPost = postStore ? isRestaurantStore(postStore) : isRestaurantCategory(p.category);
-
     let sellerTags = "";
     if (p.storeId) {
       sellerTags += ` <span class="storeBadge">🏪 ${escapeHtml(p.storeName || "متجر")}</span>`;
@@ -9375,14 +9376,13 @@ window.openPost = async (id, skipHistory) => {
     const postCallPhone = (isRestaurantPost && (p.callPhone || (postStore && postStore.callPhone))) || p.phone;
     const receiptWaPhone = (postStore && (postStore.receiptPhone || postStore.phone)) || p.phone;
 
-    const chatSellerBtn = (!isSold && p.uid && !isOwner)
+    const chatSellerBtn = (!isSold && p.uid && !isOwner && !isRestaurantPost)
       ? `<button class="btnMain" style="background:linear-gradient(135deg,#0d9488,#059669);color:#fff;margin-bottom:8px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:800;font-size:15px;box-shadow:0 4px 12px rgba(13,148,136,.3)" onclick="event.stopPropagation();openChatWithSeller('${escapeHtml(p.uid)}','${escapeHtml(p.id)}')">💬 دردشة فورية مع البائع</button>`
       : "";
 
     const contactBtn = (p.phone && !isSold)
       ? (isRestaurantPost
-          ? `${postCallPhone ? `<a href="tel:${formatCallPhone(postCallPhone)}" class="btnMain" style="background:var(--call);margin-bottom:8px;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:13px" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(postCallPhone)}','${escapeHtml(p.id)}','post')">📞 اتصال هاتفي لطلب الأوردر (${formatCallPhone(postCallPhone)})</a>` : ''}
-             ${receiptWaPhone ? `<button class="btnGhost receiptWaBtn" style="width:100%;font-size:12px;color:#0369a1;background:#f0f9ff;border:1px dashed #0ea5e9;padding:9px;border-radius:10px;margin-bottom:8px;cursor:pointer;font-weight:700" onclick="event.stopPropagation();sendReceiptToSeller('${escapeHtml(receiptWaPhone)}','${escapeHtml(p.storeName||'المطعم')}')">🧾 دفع مصرفي؟ إرسال واصل التحويل عبر واتساب</button>` : ''}`
+          ? `${postCallPhone ? `<a href="tel:${formatCallPhone(postCallPhone)}" class="btnMain" style="background:var(--call);margin-bottom:8px;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:13px" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(postCallPhone)}','${escapeHtml(p.id)}','post')">📞 اتصال هاتفي لطلب الأوردر (${formatCallPhone(postCallPhone)})</a>` : ''}`
           : `<div style="display:flex;gap:8px;margin-bottom:8px">
                <button class="btnMain" style="flex:1;background:var(--wa);margin-bottom:0;display:flex;align-items:center;justify-content:center;gap:6px" onclick="event.stopPropagation();contactSeller('${escapeHtml(p.id)}')">💬 تواصل عبر واتساب</button>
                <a href="tel:${formatCallPhone(p.phone)}" class="btnMain" style="flex:1;background:var(--call);margin-bottom:0;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:6px" onclick="event.stopPropagation();incrementWhatsappClick('${escapeHtml(p.id)}','post')">📞 اتصال هاتفي</a>
@@ -9402,7 +9402,7 @@ window.openPost = async (id, skipHistory) => {
       : "";
 
     const shareBtn = (!expired)
-      ? `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px"><button class="btnMain" style="flex:1 1 140px;min-width:130px;background:var(--teal-dark);margin-bottom:0" onclick="sharePost('${p.id}')">📤 مشاركة الرابط</button><button class="btnMain" style="flex:1 1 140px;min-width:130px;background:linear-gradient(135deg,#ec4899,#8b5cf6);color:#fff;margin-bottom:0;font-weight:700" onclick="openStoryModal('${p.id}')">📸 صورة للستوري</button></div>`
+      ? `<div style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px"><button class="btnMain" style="flex:0 1 auto;width:auto;min-width:0;padding:7px 12px;font-size:12.5px;border-radius:10px;background:var(--teal-dark);margin-bottom:0;font-weight:800;display:inline-flex;align-items:center;gap:5px;box-shadow:none" onclick="sharePost('${p.id}')">📤 مشاركة الرابط</button><button class="btnMain" style="flex:0 1 auto;width:auto;min-width:0;padding:7px 12px;font-size:12.5px;border-radius:10px;background:linear-gradient(135deg,#ec4899,#8b5cf6);color:#fff;margin-bottom:0;font-weight:800;display:inline-flex;align-items:center;gap:5px;box-shadow:none" onclick="openStoryModal('${p.id}')">📸 صورة للستوري</button></div>`
       : "";
 
     const viewsBadge = (isOwner || isAdmin || isMyStorePost) ? `<div class="pViewsBadge">👁️ ${p.views || 0} مشاهدة</div>` : "";
@@ -9431,8 +9431,8 @@ window.openPost = async (id, skipHistory) => {
       else featBadge = `<span class="featBadge">⭐ إعلان مميز</span>`;
     }
 
-    const renewBtnBig = (isOwner || isAdmin || isMyStorePost) && !isSold ? `<button class="renewBtnBig" onclick="renewPost('${p.id}')">🔄 تجديد 30 يوم إضافية</button>` : "";
-    const soldBtnBig = (isOwner || isAdmin || isMyStorePost) ? (isSold ? `<button class="unsoldBtnBig" onclick="toggleSold('${p.id}')">↩️ إلغاء (تم البيع)</button>` : `<button class="soldBtnBig" onclick="toggleSold('${p.id}')">✅ تم البيع</button>`) : "";
+    const renewBtnBig = (isOwner || isAdmin || isMyStorePost) && !isSold && !isStoreProduct(p) ? `<button class="renewBtnBig" onclick="renewPost('${p.id}')">🔄 تجديد 30 يوم إضافية</button>` : "";
+    const soldBtnBig = (isOwner || isAdmin || isMyStorePost) && !isRestaurantPost ? (isSold ? `<button class="unsoldBtnBig" onclick="toggleSold('${p.id}')">↩️ إلغاء (تم البيع)</button>` : `<button class="soldBtnBig" onclick="toggleSold('${p.id}')">✅ تم البيع</button>`) : "";
 
     let upgradeBtn = "";
     if (isOwner && !expired && !isSold) {
@@ -10051,6 +10051,8 @@ window.renewPost=async(id,event)=>{
 
   if(!p)return;
 
+  if(isStoreProduct(p)){ showToast("🍽️ منتجات وأقسام المتجر/المطعم دائمة ولا تحتاج تجديد","info",3500); return; }
+
   const me=auth.currentUser;
 
   if(!me)return;
@@ -10163,9 +10165,9 @@ window.rejectPost=async(id)=>{
 
 };
 
-window.toggleFeatured=async(id,event)=>{if(event)event.stopPropagation();if(!isAdmin)return;const p=allPosts.find(x=>x.id===id);if(!p)return;const isFeat=isPostFeatured(p);if(!confirm(isFeat?"إلغاء التمييز؟":"تمييز الإعلان 7 أيام مجاناً؟"))return;try{if(isFeat){await updateDoc(doc(db,"posts",id),{featured:false,featuredUntil:0,featuredPlan:null});}else{await updateDoc(doc(db,"posts",id),{featured:true,featuredUntil:Date.now()+7*24*60*60*1000,featuredPlan:"admin"});}showToast("✅ تم","success");}catch(e){showToast("خطأ: "+e.message,"error");}};
+window.toggleFeatured=async(id,event)=>{if(event)event.stopPropagation();if(!isAdmin)return;const p=allPosts.find(x=>x.id===id);if(!p)return;const isFeat=isPostFeatured(p);if(!confirm(isFeat?"إلغاء التمييز؟":"تمييز الإعلان 7 أيام مجاناً؟"))return;try{const sbF=getSupabaseClient();const {data:rF,error:eF}=await sbF.rpc("admin_set_featured",{p_post_id:id,p_days:7,p_on:!isFeat});if(eF||!rF||!rF.ok){showToast("خطأ: "+((eF&&eF.message)||(rF&&rF.error)||"تعذر التنفيذ"),"error");return;}showToast("✅ تم","success");}catch(e){showToast("خطأ: "+e.message,"error");}};
 
-window.adminFeature=async(id,days)=>{if(!isAdmin)return;try{if(days===0){await updateDoc(doc(db,"posts",id),{featured:false,featuredUntil:0,featuredPlan:null});}else{await updateDoc(doc(db,"posts",id),{featured:true,featuredUntil:Date.now()+days*24*60*60*1000,featuredPlan:"admin",featuredBy:"admin"});}showToast("✅ تم تفعيل التمييز","success");closeOverlay();}catch(e){showToast("خطأ: "+e.message,"error");}};
+window.adminFeature=async(id,days)=>{if(!isAdmin)return;try{const sbF=getSupabaseClient();const onF=Number(days)>0;const {data:rF,error:eF}=await sbF.rpc("admin_set_featured",{p_post_id:id,p_days:Number(days)||0,p_on:onF});if(eF||!rF||!rF.ok){showToast("خطأ: "+((eF&&eF.message)||(rF&&rF.error)||"تعذر التنفيذ"),"error");return;}showToast("✅ تم تفعيل التمييز","success");closeOverlay();}catch(e){showToast("خطأ: "+e.message,"error");}};
 
 /* ============================================
 
@@ -10747,8 +10749,7 @@ window.deleteAutoReadyExpired=async()=>{if(!isAdmin)return;const ready=allPosts.
 
 window.openUpgrade=(id)=>{if(!auth.currentUser)return;postOverlay.classList.add("hidden");upgradeOverlay.classList.remove("hidden");window._upgradePostId=id;};
 
-window.selectPlanWhatsApp=(days,label,price)=>{const id=window._upgradePostId;const p=allPosts.find(x=>x.id===id);if(!p)return;const link=`${window.location.origin}${window.location.pathname}#post-${id}?plan=${days}&price=${price}`;const msg=`🛒 طلب ترقية إعلان\n\n📌 الإعلان: ${p.title||'بدون عنوان'}\n📦 الباقة: ${label}\n💵 المبلغ: ${price} د.ل\n🔗 الرابط: ${link}`;const waUrl=`https://wa.me/${ADMIN_WHATSAPP}?text=${encodeURIComponent(msg)}`;window.open(waUrl,'_blank');setTimeout(()=>{closeOverlay();showToast("✅ بعد الدفع، اضغط الرابط","info");},400);};
-window.selectPlan=async(days,label,price)=>{const id=window._upgradePostId;const p=allPosts.find(x=>x.id===id);if(!p||!auth.currentUser){showToast("سجّل الدخول أولاً","warn");return;}let bal=null;try{const w=await resolveUserWalletState(auth.currentUser.uid);bal=Math.round(Number((w&&w.balance)||0)*100)/100;}catch(e){}if(bal!=null&&bal<price){showToast(`رصيدك ${bal.toFixed(2)} د.ل غير كافٍ لترقية ${price} د.ل — اشحن محفظتك أو استعمل زر واتساب بالأسفل`,"warn");return;}const ok=confirm(`⭐ ترقية الإعلان «${p.title||"بدون عنوان"}»\n📦 الباقة: ${label}\n💵 المبلغ: ${price} د.ل`+(bal!=null?`\n💰 رصيدك الحالي: ${bal.toFixed(2)} د.ل`:"")+`\n\nسيتم خصم ${price} د.ل من محفظتك وتفعيل الترقية فوراً. هل تريد المتابعة؟`);if(!ok)return;const sb=getSupabaseClient();if(!sb){showToast("تعذر الاتصال بخدمة المحفظة","error");return;}showToast("⏳ جاري الدفع من المحفظة...","info");try{const{data,error}=await sb.rpc("user_promote_post",{p_post_id:id,p_days:days});if(error){showToast("تعذر الدفع: "+(error.message||""),"error");return;}if(!data||!data.ok){showToast((data&&data.error)||"تعذر إتمام الترقية","error");return;}p.featured=true;p.featuredUntil=Number(data.featuredUntil)||(Date.now()+days*86400000);p.featuredPlan=days+"d";if(typeof data.balance==="number")updateWalletUI(Number(data.balance));showToast(`✅ تمت ترقية الإعلان ${days} يوم — خُصم ${price} د.ل من محفظتك`,"success");try{closeOverlay();}catch(e){}try{if(typeof renderPosts==="function")renderPosts();}catch(e){}if(typeof window._refreshMyPosts==="function"){try{window._refreshMyPosts();}catch(e){}}}catch(e){showToast("تعذر الدفع: "+((e&&e.message)||e),"error");}};
+window.selectPlan=async(days,label,price)=>{const id=window._upgradePostId;const p=allPosts.find(x=>x.id===id);if(!p||!auth.currentUser){showToast("سجّل الدخول أولاً","warn");return;}let bal=null;try{const w=await resolveUserWalletState(auth.currentUser.uid);bal=Math.round(Number((w&&w.balance)||0)*100)/100;}catch(e){}if(bal!=null&&bal<price){showToast(`رصيدك ${bal.toFixed(2)} د.ل غير كافٍ لترقية ${price} د.ل — اشحن محفظتك من زر «اشحن محفظتك»`,"warn");return;}const ok=confirm(`⭐ ترقية الإعلان «${p.title||"بدون عنوان"}»\n📦 الباقة: ${label}\n💵 المبلغ: ${price} د.ل`+(bal!=null?`\n💰 رصيدك الحالي: ${bal.toFixed(2)} د.ل`:"")+`\n\nسيتم خصم ${price} د.ل من محفظتك وتفعيل الترقية فوراً. هل تريد المتابعة؟`);if(!ok)return;const sb=getSupabaseClient();if(!sb){showToast("تعذر الاتصال بخدمة المحفظة","error");return;}showToast("⏳ جاري الدفع من المحفظة...","info");try{const{data,error}=await sb.rpc("user_promote_post",{p_post_id:id,p_days:days});if(error){showToast("تعذر الدفع: "+(error.message||""),"error");return;}if(!data||!data.ok){showToast((data&&data.error)||"تعذر إتمام الترقية","error");return;}p.featured=true;p.featuredUntil=Number(data.featuredUntil)||(Date.now()+days*86400000);p.featuredPlan=days+"d";if(typeof data.balance==="number")updateWalletUI(Number(data.balance));showToast(`✅ تمت ترقية الإعلان ${days} يوم — خُصم ${price} د.ل من محفظتك`,"success");try{closeOverlay();}catch(e){}try{if(typeof renderPosts==="function")renderPosts();}catch(e){}if(typeof window._refreshMyPosts==="function"){try{window._refreshMyPosts();}catch(e){}}}catch(e){showToast("تعذر الدفع: "+((e&&e.message)||e),"error");}};
 
 function tryApplyPendingUpgrade(){if(!pendingAutoUpgrade)return;if(!isAdmin)return;const d=pendingAutoUpgrade;pendingAutoUpgrade=null;setTimeout(()=>{const p=allPosts.find(x=>x.id===d.postId);if(!p){showToast("⚠️ الإعلان غير موجود","warn");history.replaceState(null,'',window.location.pathname);return;}const cm=`⭐ تفعيل الترقية\n\n📌 ${p.title}\n📦 ${d.days} يوم\n💵 ${d.price} د.ل\n\nهل تأكدت من استلام المبلغ؟`;if(confirm(cm)){adminFeature(d.postId,d.days);history.replaceState(null,'',window.location.pathname);}else{history.replaceState(null,'',window.location.pathname);}},1200);}
 
@@ -11684,10 +11685,10 @@ window.submitRestaurantDirectOrder=async()=>{
       totalPrice: totalToPay,
       totalCount: cartTotalCount(),
       paymentMethod: paymentMethod,
-      isPaid: paymentMethod === "wallet",
-      paidAmount: paymentMethod === "wallet" ? totalToPay : 0,
-      walletUid: debitResult?.walletUid || null,
-      walletTxId: debitResult?.txId || null,
+      isPaid: false,
+      paidAmount: 0,
+      walletUid: null,
+      walletTxId: null,
       isRefunded: false,
       status: 'pending',
       prepMinutes: 0,
@@ -11772,53 +11773,40 @@ window.submitRestaurantDirectOrder=async()=>{
         if (btn) { btn.disabled = false; btn.textContent = "🚀 إرسال الطلبية للكاشير مباشرة"; }
       },
       onSuccess: async () => {
-        if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري خصم المحفظة وتأكيد الطلبية..."; }
+        if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري إرسال الطلبية والدفع من المحفظة..."; }
         try {
-          walletDebitRes = await debitUserWallet(
-            auth.currentUser.uid,
-            totalToPay,
-            `دفع قيمة طلبية مطعم (${cart.storeName || "المطعم"})`,
-            {
-              storeId: cart.storeId,
-              storeName: cart.storeName || "المطعم",
-              txType: "order_payment",
-              orderNo: String(orderNum),
-              userPhone: (myProfile && myProfile.phone) || custPhone || "",
-              userName: (myProfile && myProfile.name) || custName || ""
-            }
-          );
-
-          if (!walletDebitRes || !walletDebitRes.ok) {
-            showToast("❌ تعذر الخصم من المحفظة: " + (walletDebitRes?.error || "خطأ غير متوقع"), "error");
-            if (btn) { btn.disabled = false; btn.textContent = "🚀 إرسال الطلبية للكاشير مباشرة"; }
-            return;
+          await doSubmitOrder(null);
+          const sbPay = getSupabaseClient();
+          let payOk = false, payMsg = "", newBal = null;
+          if (sbPay && typeof sbPay.rpc === "function") {
+            try {
+              const { data: payRes, error: payErr } = await sbPay.rpc("user_pay_order", { p_order_id: orderId });
+              if (!payErr && payRes && payRes.ok) { payOk = true; newBal = Number(payRes.balance); }
+              else { payMsg = (payErr && payErr.message) || (payRes && (payRes.error || "تعذر إتمام الدفع")) || "تعذر إتمام الدفع"; }
+            } catch (e) { payMsg = (e && e.message) || "تعذر الاتصال بالخادم"; }
+          } else { payMsg = "خدمة الدفع غير متصلة"; }
+          if (payOk) {
+            if (isFinite(newBal)) updateWalletUI(newBal);
+            showToast("✅ تم الدفع من المحفظة وإرسال الطلبية", "success", 3500);
+          } else {
+            showToast("❌ لم يتم الخصم: " + payMsg, "error", 5500);
+            try {
+              if (sbPay) {
+                const { data: curRow } = await sbPay.from("feedback").select("message").eq("id", orderId).maybeSingle();
+                if (curRow && curRow.message) {
+                  const od = JSON.parse(curRow.message);
+                  od.status = "cancelled";
+                  od.cancelReason = "تعذر الدفع من المحفظة";
+                  await sbPay.from("feedback").update({ message: JSON.stringify(od), updated_at: Date.now() }).eq("id", orderId);
+                }
+              }
+            } catch (e) {}
+            try { if (typeof refreshTrackingOrder === "function") refreshTrackingOrder(orderId); } catch (e) {}
           }
-
-          await doSubmitOrder(walletDebitRes);
         } catch (err) {
           console.error("Order wallet payment error:", err);
-          if (walletDebitRes && walletDebitRes.ok && typeof refundOrderToWallet === "function") {
-            try {
-              await refundOrderToWallet(
-                walletDebitRes.walletUid || auth.currentUser.uid,
-                totalToPay,
-                orderNum,
-                cart.storeName || "المطعم",
-                {
-                  orderId,
-                  orderNo: orderNum,
-                  paidAmount: totalToPay,
-                  walletUid: walletDebitRes.walletUid || null,
-                  customerPhone: custPhone,
-                  customerName: custName,
-                  storeName: cart.storeName || "المطعم"
-                }
-              );
-            } catch (rbErr) {
-              console.warn("Order rollback refund warning:", rbErr);
-            }
-          }
-          showToast("خطأ أثناء معالجة الطلب: " + err.message, "error");
+          showToast("خطأ أثناء إرسال الطلبية: " + ((err && err.message) || err), "error");
+        } finally {
           if (btn) { btn.disabled = false; btn.textContent = "🚀 إرسال الطلبية للكاشير مباشرة"; }
         }
       }
@@ -14130,6 +14118,10 @@ window.toggleSold=async(id,event)=>{
 
   if(!p)return;
 
+  const _tsStore = p.storeId ? ((Array.isArray(allStores)?allStores:[]).find(s=>s.id===p.storeId)||null) : null;
+  const _tsRest = _tsStore ? isRestaurantStore(_tsStore) : (typeof isRestaurantCategory === "function" && isRestaurantCategory(p.category));
+  if(_tsRest){ showToast("🍽️ منتجات المطعم لا تحتاج تحديد «تم البيع»","info",3500); return; }
+
   const me=auth.currentUser;
 
   if(!me)return;
@@ -15008,9 +15000,8 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
 
       ? (isRestaurant
 
-          ? `${storeCallNumber ? `<a href="tel:${formatCallPhone(storeCallNumber)}" class="btnMain" style="background:var(--call);margin-bottom:8px;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:13px" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(storeCallNumber)}','${escapeHtml(store.id)}','store')">📞 اتصال هاتفي لطلب الأوردر (${escapeHtml(storeCallNumber)})</a>` : ''}
+          ? `${storeCallNumber ? `<a href="tel:${formatCallPhone(storeCallNumber)}" class="btnMain" style="background:var(--call);margin-bottom:8px;text-decoration:none;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:13px" onclick="return handleRestaurantCallOrder(event,'${escapeHtml(storeCallNumber)}','${escapeHtml(store.id)}','store')">📞 اتصال هاتفي لطلب الأوردر (${escapeHtml(storeCallNumber)})</a>` : ''}`
 
-             ${receiptWaNumber ? `<button class="btnGhost receiptWaBtn" style="width:100%;font-size:12px;color:#0369a1;background:#f0f9ff;border:1px dashed #0ea5e9;padding:9px;border-radius:10px;margin-bottom:8px;cursor:pointer;font-weight:700" onclick="event.stopPropagation();sendReceiptToSeller('${escapeHtml(receiptWaNumber)}','${escapeHtml(store.name||'المطعم')}')">🧾 دفع مصرفي؟ إرسال واصل التحويل عبر واتساب</button>` : ''}`
 
           : `<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px">
 
@@ -15022,7 +15013,7 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
 
       : "";
 
-    const chatStoreBtn=(!isOwnerStore && store.ownerUid) ? `
+    const chatStoreBtn=(!isOwnerStore && store.ownerUid && !isRestaurant) ? `
 
       <button class="btnMain" style="background:linear-gradient(135deg,#0d9488,#059669);color:#fff;margin-bottom:8px;display:flex;align-items:center;justify-content:center;gap:8px;font-size:15px;font-weight:800;padding:12px;border-radius:12px;box-shadow:0 4px 12px rgba(13,148,136,.3)" onclick="event.stopPropagation();openChatWithSeller('${escapeHtml(store.ownerUid)}',null,'${escapeHtml(store.id)}')">
 
@@ -15218,7 +15209,7 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
               </a>
             ` : ''}
 
-            ${(!isOwnerStore && store.ownerUid) ? `
+            ${(!isOwnerStore && store.ownerUid && !isRestaurant) ? `
               <button onclick="event.stopPropagation();openChatWithSeller('${escapeHtml(store.ownerUid)}',null,'${escapeHtml(store.id)}')" class="storeActionBtn btnChat">
                 <span>💬</span>
                 <span>دردشة</span>
@@ -15493,7 +15484,7 @@ window.openStore=async(storeId,keepScroll,backTo,skipHistory)=>{
             </a>
           ` : ''}
 
-          ${(!isOwnerStore && store.ownerUid) ? `
+          ${(!isOwnerStore && store.ownerUid && !isRestaurant) ? `
             <button onclick="event.stopPropagation();openChatWithSeller('${escapeHtml(store.ownerUid)}',null,'${escapeHtml(store.id)}')" class="storeActionBtn btnChat">
               <span>✉️</span>
               <span>مراسلة</span>
@@ -19811,6 +19802,9 @@ const postsGridHtml = posts.length ? `
       const postPhone = p.phone || ph || "";
       const postSellerUid = p.uid || uid;
       const safeSellerName = (name || "").replace(/'/g, "\\'");
+      const _feedStores = (typeof allStores !== "undefined" && Array.isArray(allStores)) ? allStores : [];
+      const _feedStore = p.storeId ? _feedStores.find(st => st.id === p.storeId) : null;
+      const _feedIsRestaurant = _feedStore ? isRestaurantStore(_feedStore) : (typeof isRestaurantCategory === "function" ? isRestaurantCategory(p.category) : false);
 
       return `
 
@@ -19908,9 +19902,9 @@ const postsGridHtml = posts.length ? `
                   <span>📱</span> واتساب
                 </button>
               ` : ''}
-              <button type="button" class="fbPostActBtn chat" onclick="event.stopPropagation();event.preventDefault();openChatWithSeller('${escapeHtml(postSellerUid)}', '${escapeHtml(p.id)}', null, '${safeSellerName}')">
+              ${!_feedIsRestaurant ? `<button type="button" class="fbPostActBtn chat" onclick="event.stopPropagation();event.preventDefault();openChatWithSeller('${escapeHtml(postSellerUid)}', '${escapeHtml(p.id)}', null, '${safeSellerName}')">
                 <span>💬</span> دردشة
-              </button>
+              </button>` : ''}
               ${isAdmin ? `
                 <button type="button" class="fbPostActBtn edit" style="background:#e0f2fe;color:#0369a1;border:1px solid #bae6fd" onclick="event.stopPropagation();event.preventDefault();closeOverlayDirect();editPost('${escapeHtml(p.id)}')">
                   <span>✏️</span> تعديل
@@ -27845,6 +27839,17 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     return;
 
   }
+
+  try{
+    if(storeId){
+      const _chatStores = (typeof allStores !== "undefined" && Array.isArray(allStores)) ? allStores : [];
+      const _chatStore = _chatStores.find(st => st.id === storeId);
+      if(_chatStore && typeof isRestaurantStore === "function" && isRestaurantStore(_chatStore)){
+        showToast("المحادثة مع المطعم غير متاحة — تواصل مع المطعم عبر الاتصال أو واتساب","info",4000);
+        return;
+      }
+    }
+  }catch(e){}
 
   let targetName = targetCustomName || "";
 
