@@ -788,7 +788,7 @@ export const db = {};
 const WALLET_SECURE_RPCS = new Set([
   "admin_deposit_wallet", "admin_get_cards", "admin_generate_cards",
   "redeem_wallet_card", "user_transfer_wallet", "user_pay_order", "user_refund_order",
-  "user_promote_post"
+  "user_promote_post", "admin_set_featured"
 ]);
 const _origSupabaseRpc = supabase.rpc.bind(supabase);
 async function _walletIdToken() {
