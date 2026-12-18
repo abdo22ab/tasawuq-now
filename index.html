@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=272').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=273').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -1668,8 +1668,6 @@ window.openInbox = window.openInbox || function() {
 
 <div id="storesModerationList"></div>
 
-<div style="text-align:center;margin-top:10px;font-size:12px;color:var(--muted);font-weight:700">ليس لديك رصيد كافٍ في المحفظة؟</div>
-<button class="btnGhost" style="width:100%;margin-top:6px;background:#dcfce7;color:#166534;font-weight:800" onclick="selectPlanWhatsApp(7,'7 أيام',15)">💬 الدفع بتحويل / واتساب</button>
 <button class="btnGhost" style="background:transparent;color:var(--muted)" onclick="closeOverlay()">إغلاق</button></div></div>
 
 <div id="expiredOverlay" class="overlay hidden"><div class="sheet" style="max-height:90vh">
@@ -1678,18 +1676,16 @@ window.openInbox = window.openInbox || function() {
 
 <div id="expiredList"></div>
 
-<div style="text-align:center;margin-top:10px;font-size:12px;color:var(--muted);font-weight:700">ليس لديك رصيد كافٍ في المحفظة؟</div>
-<button class="btnGhost" style="width:100%;margin-top:6px;background:#dcfce7;color:#166534;font-weight:800" onclick="selectPlanWhatsApp(7,'7 أيام',15)">💬 الدفع بتحويل / واتساب</button>
 <button class="btnGhost" style="background:transparent;color:var(--muted)" onclick="closeOverlay()">إغلاق</button></div></div>
 
-<div id="reportsOverlay" class="overlay hidden"><div class="sheet" style="max-height:88vh"><h3>🚩 الإبلاغات</h3><div id="reportsList"></div><div style="text-align:center;margin-top:10px;font-size:12px;color:var(--muted);font-weight:700">ليس لديك رصيد كافٍ في المحفظة؟</div>
-<button class="btnGhost" style="width:100%;margin-top:6px;background:#dcfce7;color:#166534;font-weight:800" onclick="selectPlanWhatsApp(7,'7 أيام',15)">💬 الدفع بتحويل / واتساب</button>
+<div id="reportsOverlay" class="overlay hidden"><div class="sheet" style="max-height:88vh"><h3>🚩 الإبلاغات</h3><div id="reportsList"></div>
+
 <button class="btnGhost" style="background:transparent;color:var(--muted)" onclick="closeOverlay()">إغلاق</button></div></div>
 
 <div id="adminFeedbackOverlay" class="overlay hidden"><div class="sheet" style="max-height:88vh;display:flex;flex-direction:column"><div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:12px;border-bottom:1px solid var(--border);padding-bottom:10px"><h3 style="margin:0">💬 الشكاوى والاقتراحات</h3><span id="adminFeedbackCountBadge" style="background:#e5484d;color:#fff;font-size:11px;font-weight:800;padding:2px 8px;border-radius:10px;display:none">0</span></div><div id="adminFeedbackList" style="flex:1;overflow-y:auto;padding-right:2px"></div><button class="btnGhost" style="background:transparent;color:var(--muted);margin-top:10px" onclick="closeOverlay()">إغلاق</button></div></div>
 
-<div id="moderationOverlay" class="overlay hidden"><div class="sheet" style="max-height:88vh"><h3>⏳ الإعلانات قيد المراجعة</h3><div id="moderationList"></div><div style="text-align:center;margin-top:10px;font-size:12px;color:var(--muted);font-weight:700">ليس لديك رصيد كافٍ في المحفظة؟</div>
-<button class="btnGhost" style="width:100%;margin-top:6px;background:#dcfce7;color:#166534;font-weight:800" onclick="selectPlanWhatsApp(7,'7 أيام',15)">💬 الدفع بتحويل / واتساب</button>
+<div id="moderationOverlay" class="overlay hidden"><div class="sheet" style="max-height:88vh"><h3>⏳ الإعلانات قيد المراجعة</h3><div id="moderationList"></div>
+
 <button class="btnGhost" style="background:transparent;color:var(--muted)" onclick="closeOverlay()">إغلاق</button></div></div>
 
 <div id="limitsOverlay" class="overlay hidden"><div class="sheet" style="max-height:85vh"><h3>⚙️ إدارة حدود المستخدمين</h3>
@@ -1708,8 +1704,6 @@ window.openInbox = window.openInbox || function() {
 
 <div id="limitsList"></div>
 
-<div style="text-align:center;margin-top:10px;font-size:12px;color:var(--muted);font-weight:700">ليس لديك رصيد كافٍ في المحفظة؟</div>
-<button class="btnGhost" style="width:100%;margin-top:6px;background:#dcfce7;color:#166534;font-weight:800" onclick="selectPlanWhatsApp(7,'7 أيام',15)">💬 الدفع بتحويل / واتساب</button>
 <button class="btnGhost" style="background:transparent;color:var(--muted)" onclick="closeOverlay()">إغلاق</button></div></div>
 
 <!-- ============================================ -->
@@ -2782,8 +2776,9 @@ window.openInbox = window.openInbox || function() {
 
 <div class="planCard" onclick="selectPlan(30,'30 يوم',40)"><div class="planTitle"><span class="planDays">🥇 30 يوم</span><span class="planPrice">40 د.ل</span></div></div>
 
-<div style="text-align:center;margin-top:10px;font-size:12px;color:var(--muted);font-weight:700">ليس لديك رصيد كافٍ في المحفظة؟</div>
-<button class="btnGhost" style="width:100%;margin-top:6px;background:#dcfce7;color:#166534;font-weight:800" onclick="selectPlanWhatsApp(7,'7 أيام',15)">💬 الدفع بتحويل / واتساب</button>
+<div style="text-align:center;margin-top:10px;font-size:12px;color:var(--muted);font-weight:700">💳 الدفع يتم خصماً من محفظتك الإلكترونية</div>
+<button class="btnGhost" style="width:100%;margin-top:6px;background:#e0f2fe;color:#0369a1;font-weight:800" onclick="closeOverlay();setTimeout(()=>openRechargeModal(),250)">⚡ ليس لديك رصيد؟ اشحن محفظتك</button>
+
 <button class="btnGhost" style="background:transparent;color:var(--muted)" onclick="closeOverlay()">إغلاق</button></div></div>
 
 <!-- ============================================ -->
@@ -4094,7 +4089,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=306"></script>
+<script type="module" src="app.js?v=310"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
