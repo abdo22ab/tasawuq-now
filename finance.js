@@ -5,7 +5,7 @@
 import {
   supabase, auth, db, doc, getDoc, collection, getDocs, onAuthStateChanged, signOut,
   GoogleAuthProvider, signInWithPopup, FIN_DEMO
-} from "./finance-backend.js?v=1";
+} from "./finance-backend.js?v=2";
 import * as C from "./finance-core.js?v=1";
 
 /* ---------------------------------------------------------------- */
