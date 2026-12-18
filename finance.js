@@ -882,10 +882,11 @@ async function generateCards() {
   if (!isFinite(count) || count < 1 || count > 500) { toast("عدد الكروت يجب أن يكون بين 1 و 500", "err"); return; }
   const ok = window.confirm(`توليد ${num(count)} كارت فئة ${mp(denom)} (إجمالي ${mp(denom * count)})؟\n\nستُحفظ الكروت في قاعدة البيانات فوراً وتصبح صالحة للشحن.`);
   if (!ok) return;
+  const labelRaw = String(($("genLabel") && $("genLabel").value) || "").trim().replace(/[^\p{L}\p{N}\s_-]/gu, "").replace(/\s+/g, "-").slice(0, 30);
   const btn = $("genCardsBtn");
   if (btn) { btn.disabled = true; btn.textContent = "جاري التوليد..."; }
   try {
-    const batchId = "batch_" + Date.now();
+    const batchId = "batch_" + Date.now() + (labelRaw ? "_" + labelRaw : "");
     const { data, error } = await supabase.rpc("admin_generate_cards", {
       p_admin_uid: rpcUid(), p_count: count, p_denom: denom, p_batch_id: batchId
     });
@@ -894,7 +895,8 @@ async function generateCards() {
     const codes = Array.isArray(data.codes) ? data.codes : [];
     const out = $("genOutput"), outText = $("genOutputText"), outTitle = $("genOutputTitle");
     if (out) out.classList.remove("hidden");
-    if (outTitle) outTitle.textContent = `تم توليد ${num(codes.length)} كارت فئة ${mp(denom)} — دفعة ${batchId}`;
+    if (outTitle) outTitle.textContent = `تم توليد ${num(codes.length)} كارت فئة ${mp(denom)} — دفعة ${labelRaw || batchId}`;
+    S.lastGen = { batchId, denom, codes: codes.slice() };
     if (outText) outText.value = codes.map((c, i) => `${i + 1}. ${c} (${denom} د.ل)`).join("\n");
     toast(`تم توليد وحفظ ${num(codes.length)} كارت بنجاح`, "ok");
     await loadData({ silent: true });
@@ -1059,6 +1061,28 @@ function bindEvents() {
       toast("تم نسخ قائمة الكروت", "ok");
       setTimeout(() => { gc.textContent = "نسخ القائمة"; }, 1800);
     } catch (e) { toast("تعذر النسخ — حدد النص وانسخه يدوياً", "err"); }
+  });
+  const gw = $("genWaBtn");
+  if (gw) gw.addEventListener("click", () => {
+    const ta = $("genOutputText");
+    if (!ta || !ta.value) return;
+    const title = ($("genOutputTitle") && $("genOutputTitle").textContent) || "كروت شحن تسوق الآن";
+    const codes = ta.value.split("\n").map(l => l.replace(/^\d+\.\s*/, "").replace(/\s*\(.*\)\s*$/, "").trim()).filter(Boolean);
+    const msg = title + "\n\n" + codes.join("\n");
+    window.open("https://wa.me/?text=" + encodeURIComponent(msg), "_blank");
+  });
+  const gcsv = $("genCsvBtn");
+  if (gcsv) gcsv.addEventListener("click", () => {
+    const g = S.lastGen;
+    if (!g || !g.codes || !g.codes.length) { toast("لا توجد دفعة جديدة لتصديرها", "warn"); return; }
+    const rows = ["code,amount,batchId"].concat(g.codes.map(c => `${c},${g.denom},${String(g.batchId).replace(/,/g, " ")}`));
+    const blob = new Blob(["\uFEFF" + rows.join("\r\n") + "\r\n"], { type: "text/csv;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `cards_${String(g.batchId).replace(/[^\w-]/g, "_")}.csv`;
+    document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+    toast("تم تنزيل ملف CSV", "ok");
   });
   const cs = $("cardsSearch");
   if (cs) {
