@@ -778,26 +778,54 @@ export const db = {};
 
 /* ============================================================================
    بوابة الأمان للمحفظة (2026-12-18)
-   الدوال المالية الحساسة لم تعد تُستدعى مباشرة من المتصفح بمفتاح anon
-   (لأن قاعدة البيانات لا ترى هوية Firebase). نوجّهها إلى Edge Function
-   اسمها wallet-api تتحقق من توكن Firebase وتنفّذ العملية بمفتاح الخادم.
-   أي استدعاء قديم في app.js / admin.html / finance.js يبقى كما هو.
-   ملاحظة الانتقال: إذا الدالة لم تُنشر بعد (404) نرجع للسلوك القديم،
-   وبعد تشغيل supabase-wallet-lockdown.sql يفشل المسار القديم بأمان.
+   الدوال المالية الحساسة لم تعد تُستدعى مباشرة من المتصفح بمفتاح anon.
+   نوجّهها إلى بوابة wallet_api_start / wallet_api_finish في قاعدة البيانات
+   (تتحقق من توكن Firebase عبر pg_net وتنفّذ العملية بهوية المستخدم الحقيقية).
+   إذا لم تكن البوابة مثبتة بعد، نجرب Edge Function wallet-api (إن وُجدت)،
+   وإلا نرجع للنداء القديم مباشرة. أي استدعاء قديم في app.js/admin.html/finance.js
+   يبقى كما هو بدون تغيير.
    ============================================================================ */
 const WALLET_SECURE_RPCS = new Set([
   "admin_deposit_wallet", "admin_get_cards", "admin_generate_cards",
   "redeem_wallet_card", "user_transfer_wallet", "user_pay_order", "user_refund_order"
 ]);
 const _origSupabaseRpc = supabase.rpc.bind(supabase);
+async function _walletIdToken() {
+  try {
+    const u = auth.currentUser;
+    if (u && typeof u.getIdToken === "function") return (await u.getIdToken()) || "";
+  } catch (e) {}
+  return "";
+}
 supabase.rpc = async function (fn, args, opts) {
   if (!WALLET_SECURE_RPCS.has(fn)) return _origSupabaseRpc(fn, args, opts);
+  const idToken = await _walletIdToken();
+
+  // 1) بوابة SQL (wallet_api_start / wallet_api_finish) — لا تحتاج Edge Functions
   try {
-    let idToken = "";
-    try {
-      const u = auth.currentUser;
-      if (u && typeof u.getIdToken === "function") idToken = await u.getIdToken();
-    } catch (e) {}
+    const st = await _origSupabaseRpc("wallet_api_start", { p_fn: fn, p_args: args || {}, p_id_token: idToken });
+    if (st && !st.error && st.data && st.data.reqId) {
+      const reqId = st.data.reqId;
+      for (let i = 0; i < 24; i++) {
+        await new Promise((r) => setTimeout(r, 300));
+        const fin = await _origSupabaseRpc("wallet_api_finish", { p_req: reqId });
+        if (fin && fin.error) {
+          return { data: null, error: { message: fin.error.message || "تعذر التحقق من الجلسة" } };
+        }
+        if (fin && fin.data && fin.data.done) {
+          return { data: fin.data.result || { ok: false, error: "استجابة غير متوقعة" }, error: null };
+        }
+      }
+      return { data: { ok: false, error: "انتهت مهلة التحقق — تحقق من الإنترنت وحاول مرة أخرى" }, error: null };
+    }
+    if (st && !st.error && st.data && st.data.ok === false && st.data.error) {
+      return { data: null, error: { message: st.data.error } };
+    }
+    // لو الدالة غير موجودة (PGRST202) نكمل للمسار التالي
+  } catch (e) {}
+
+  // 2) Edge Function wallet-api (اختياري — إن كانت منشورة)
+  try {
     const res = await fetch(SUPABASE_URL + "/functions/v1/wallet-api", {
       method: "POST",
       headers: {
@@ -807,14 +835,16 @@ supabase.rpc = async function (fn, args, opts) {
       },
       body: JSON.stringify({ fn: fn, args: args || {}, idToken: idToken })
     });
-    if (res.status === 404) return _origSupabaseRpc(fn, args, opts);
-    let data = null;
-    try { data = await res.json(); } catch (e) {}
-    if (!res.ok) {
-      return { data: null, error: { message: (data && (data.error || data.message)) || ("HTTP " + res.status) } };
+    if (res.status !== 404) {
+      let data = null;
+      try { data = await res.json(); } catch (e) {}
+      if (!res.ok) {
+        return { data: null, error: { message: (data && (data.error || data.message)) || ("HTTP " + res.status) } };
+      }
+      return { data: data, error: null };
     }
-    return { data: data, error: null };
-  } catch (e) {
-    return { data: null, error: { message: (e && e.message) ? e.message : "تعذر الاتصال بخدمة المحفظة" } };
-  }
+  } catch (e) {}
+
+  // 3) المسار القديم (يعمل فقط إذا كانت صلاحيات anon مرجّعة)
+  return _origSupabaseRpc(fn, args, opts);
 };
