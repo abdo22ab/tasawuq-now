@@ -24273,11 +24273,8 @@ window.openAdminWallet = () => {
     callShowToast("❌ غير مصرح لك", "error");
     return;
   }
-  const ov = document.getElementById("adminWalletOverlay");
-  if (ov) {
-    ov.classList.remove("hidden");
-    window.switchAdmWalTab("cards");
-  }
+  // لوحة المالية الجديدة (صفحة مستقلة)
+  window.location.href = "finance.html";
 };
 
 window.closeAdminWallet = () => {
