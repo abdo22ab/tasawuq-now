@@ -345,12 +345,18 @@
             <label for="genCount">عدد الكروت</label>
             <input type="number" id="genCount" class="finInput" min="1" max="500" value="10">
           </div>
+          <div class="finField">
+            <label for="genLabel">اسم الجهة / المنصة (اختياري)</label>
+            <input type="text" id="genLabel" class="finInput" maxlength="30" placeholder="مثال: تواصل ليبيا" autocomplete="off">
+          </div>
           <button type="button" id="genCardsBtn" class="finBtn finBtnPrimary">توليد وحفظ الكروت</button>
         </div>
         <div id="genOutput" class="finGenOut hidden">
           <div class="finGenOutHead">
             <span id="genOutputTitle">تم توليد الكروت بنجاح</span>
             <button type="button" id="genCopyBtn" class="finBtn finBtnGhost finBtnSm">نسخ القائمة</button>
+            <button type="button" id="genWaBtn" class="finBtn finBtnGhost finBtnSm">إرسال واتساب</button>
+            <button type="button" id="genCsvBtn" class="finBtn finBtnGhost finBtnSm">تصدير CSV</button>
           </div>
           <textarea id="genOutputText" rows="6" readonly dir="ltr"></textarea>
         </div>
@@ -480,6 +486,6 @@ setTimeout(function(){
   b.innerHTML = '<div class="finGateMark">ت</div><h2>تعذر تحميل مكتبات الدخول</h2><p>الصفحة تحتاج اتصالاً بالإنترنت لتحميل مكتبات Google وSupabase.<br>تأكد أنك تفتح الصفحة عبر رابط http/https (وليس بفتح الملف مباشرة)، وأن المعاينة لا تحجب الطلبات الخارجية.<br>رقمك وحسابك مسموحان — هذا ليس رفض صلاحية.</p>';
 }, 9000);
 </script>
-<script type="module" src="finance.js?v=6"></script>
+<script type="module" src="finance.js?v=8"></script>
 </body>
 </html>
