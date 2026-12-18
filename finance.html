@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>المالية — تسوق الآن</title>
+<meta name="theme-color" content="#0b2a43">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" sizes="192x192" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Tajawal:wght@400;500;700;800;900&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="finance.css?v=4">
+</head>
+<body data-view="overview">
+
+<!-- شريط وضع المعاينة (يظهر فقط لما تتعذّر مكتبات الدخول الحقيقية) -->
+<div id="finDemoBar" class="finDemoBar hidden" role="status">
+  <b>وضع المعاينة</b> — تشاهد اللوحة ببيانات تجريبية مموّهة (أسماء وأرقام وأكواد مغيّرة) لأن مكتبات الدخول الحقيقية لم تُحمَّل. العمليات المالية هنا معطّلة.
+</div>
+
+<!-- ============ بوابة الدخول / التحميل ============ -->
+<div id="finGate" class="finGate">
+  <div class="finGateCard" id="finGateBody">
+    <div class="finGateMark">ت</div>
+    <div class="finSpinner"></div>
+    <p style="margin-top:14px">جاري التحقق من الجلسة...</p>
+  </div>
+</div>
+
+<!-- ============ هيكل اللوحة ============ -->
+<div class="finApp" id="finApp" aria-hidden="true">
+
+  <div class="finScrim" id="finScrim"></div>
+
+  <!-- الشريط الجانبي -->
+  <aside class="finSide" id="finSide" aria-label="أقسام لوحة المالية">
+    <div class="finBrand">
+      <div class="finBrandMark">ت</div>
+      <div>
+        <div class="finBrandName">تسوق الآن</div>
+        <div class="finBrandSub">لوحة المالية والإدارة</div>
+      </div>
+    </div>
+
+    <div class="finNavCaption">الأقسام</div>
+    <nav class="finNav">
+      <button type="button" class="finNavBtn active" data-view="overview">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+        <span>نظرة عامة</span>
+      </button>
+      <button type="button" class="finNavBtn" data-view="restaurants">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3v6a2 2 0 0 0 4 0V3"/><path d="M7 9v12"/><path d="M17 3c-1.5 2-2 4-2 6s.7 3 2 3v9"/><path d="M17 3v9"/></svg>
+        <span>المطاعم والتسويات</span>
+        <span class="finNavBadge warn hidden" id="navBadgeRest">0</span>
+      </button>
+      <button type="button" class="finNavBtn" data-view="wallet">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7.5A2.5 2.5 0 0 1 5.5 5H18a2 2 0 0 1 2 2v1"/><path d="M3 7.5V17a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-2"/><path d="M21 11h-5a2 2 0 0 0 0 4h5v-4Z"/></svg>
+        <span>المحافظ والسجل</span>
+      </button>
+      <button type="button" class="finNavBtn" data-view="cards">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="2.5"/><path d="M2.5 10h19"/><path d="M6 15h4"/></svg>
+        <span>كروت الشحن</span>
+        <span class="finNavBadge hidden" id="navBadgeCards">0</span>
+      </button>
+      <button type="button" class="finNavBtn" data-view="security">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 3v5c0 4.4-2.9 8.2-7 9.5C7.9 19.2 5 15.4 5 11V6l7-3Z"/><path d="M9.5 12l1.8 1.8L14.8 10"/></svg>
+        <span>الأمان والصلاحيات</span>
+      </button>
+    </nav>
+
+    <div class="finNavCaption" style="margin-top:18px">اختصارات</div>
+    <nav class="finNav">
+      <a class="finNavBtn" href="index.html" style="text-decoration:none">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 11l8-7 8 7"/><path d="M6 10v9h12v-9"/></svg>
+        <span>الموقع الرئيسي</span>
+      </a>
+      <a class="finNavBtn" href="admin.html" style="text-decoration:none">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.4 6.8 19.1l1-5.8L3.5 9.2l5.9-.9L12 3Z"/></svg>
+        <span>لوحة الأدمن</span>
+      </a>
+    </nav>
+
+    <div class="finSideFoot">
+      <div class="finSideUser">
+        <div class="finSideAvatar" id="sideAvatar">م</div>
+        <div style="min-width:0">
+          <div class="finSideEmail" id="sideEmail">—</div>
+          <div class="finSideRole" id="sideRole">مالك الموقع — صلاحية كاملة</div>
+        </div>
+      </div>
+      <div class="finSideLinks">
+        <button type="button" class="finSideLink" id="sideRefreshBtn">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></svg>
+          تحديث البيانات
+        </button>
+        <button type="button" class="finSideLink" id="sideLogoutBtn">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h4"/><path d="M15 8l4 4-4 4"/><path d="M19 12H9"/></svg>
+          تسجيل الخروج
+        </button>
+      </div>
+    </div>
+  </aside>
+
+  <!-- المحتوى -->
+  <main class="finMain">
+    <header class="finTop">
+      <button type="button" class="finBurger" id="finBurger" aria-label="فتح القائمة">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16"/><path d="M4 12h16"/><path d="M4 17h16"/></svg>
+      </button>
+      <div class="finTitleWrap">
+        <h1 id="finTitle">نظرة عامة مالية</h1>
+        <p class="finTopSub"><span class="finLiveDot"></span><span id="finSub">جاري التحميل...</span></p>
+      </div>
+      <div class="finTopActions">
+        <div class="finRange" id="finRange" role="group" aria-label="الفترة الزمنية">
+          <button type="button" data-days="7">7 أيام</button>
+          <button type="button" data-days="14" class="active">14 يوم</button>
+          <button type="button" data-days="30">30 يوم</button>
+        </div>
+        <button type="button" class="finRefresh" id="finRefreshBtn" title="تحديث البيانات">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 20v-4h-4"/></svg>
+          <span>تحديث</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- ================= نظرة عامة ================= -->
+    <section class="finView" id="view-overview">
+      <div class="finKpis" id="finKpis"></div>
+
+      <div class="finGrid finGridChart">
+        <article class="finCard finChartCard">
+          <div class="finCardHead">
+            <div>
+              <h2 class="finCardTitle">حركة المبيعات</h2>
+              <p class="finCardSub" id="chartSub">—</p>
+            </div>
+            <div class="finChartMeta">
+              <span class="finLegend"><i></i> مبيعات يومية</span>
+              <span class="finChip" id="chartTodayChip">اليوم: —</span>
+            </div>
+          </div>
+          <div class="finChartWrap">
+            <div class="finChart" id="salesChart"></div>
+          </div>
+        </article>
+
+        <article class="finCard finAlertsCard">
+          <div class="finCardHead">
+            <div>
+              <h2 class="finCardTitle">تنبيهات تحتاج انتباهك</h2>
+              <p class="finCardSub" id="alertsSub">فحص تلقائي لسلامة الدفتر المالي</p>
+            </div>
+            <span class="finBadge" id="alertsCount">0</span>
+          </div>
+          <div id="alertsList" class="finAlertsList"></div>
+        </article>
+      </div>
+
+      <div class="finGrid finGridTwo">
+        <article class="finCard">
+          <div class="finCardHead">
+            <div>
+              <h2 class="finCardTitle">مطابقة الخزينة</h2>
+              <p class="finCardSub" id="reconSub">—</p>
+            </div>
+            <span class="finPill" id="reconPill"></span>
+          </div>
+          <div id="reconList" class="finReconList"></div>
+        </article>
+
+        <article class="finCard">
+          <div class="finCardHead">
+            <div>
+              <h2 class="finCardTitle">أحدث الحركات المالية</h2>
+              <p class="finCardSub">آخر 6 عمليات مسجلة في السجل</p>
+            </div>
+            <button type="button" class="finLinkBtn" data-goto="wallet">السجل كامل ←</button>
+          </div>
+          <div id="recentTxList" class="finTxList"></div>
+        </article>
+      </div>
+
+      <article class="finCard">
+        <div class="finCardHead">
+          <div>
+            <h2 class="finCardTitle">تسويات المطاعم</h2>
+            <p class="finCardSub">المبالغ المحصلة عبر المحفظة والمستحقة لكل مطعم</p>
+          </div>
+          <button type="button" class="finLinkBtn" data-goto="restaurants">إدارة التسويات ←</button>
+        </div>
+        <div class="finTableWrap">
+          <table class="finTable" id="overviewStoresTable"></table>
+        </div>
+      </article>
+    </section>
+
+    <!-- ================= المطاعم والتسويات ================= -->
+    <section class="finView hidden" id="view-restaurants">
+      <div class="finMiniStats" id="restStats"></div>
+
+      <article class="finCard">
+        <div class="finCardHead">
+          <div>
+            <h2 class="finCardTitle">مستحقات المطاعم</h2>
+            <p class="finCardSub">التسوية تُغلق كل الطلبات المدفوعة بالمحفظة بعد آخر تسوية مسجلة</p>
+          </div>
+        </div>
+        <div class="finTableWrap">
+          <table class="finTable" id="storesTable"></table>
+        </div>
+        <p class="finHint">إغلاق الحساب يُسجَّل في السجل المالي باسم <code>store_settlement</code> ويحتفظ بنسخة دائمة من التفاصيل.</p>
+      </article>
+
+      <article class="finCard">
+        <div class="finCardHead">
+          <div>
+            <h2 class="finCardTitle">آخر طلبات المطاعم</h2>
+            <p class="finCardSub" id="ordersSub">أحدث 25 طلباً</p>
+          </div>
+          <select id="restOrderStatusFilter" class="finSelect finSelectSm" aria-label="تصفية الطلبات">
+            <option value="all">كل الطلبات</option>
+            <option value="completed">المكتملة</option>
+            <option value="cancelled">الملغاة</option>
+            <option value="rejected">المرفوضة</option>
+          </select>
+        </div>
+        <div class="finTableWrap">
+          <table class="finTable" id="ordersTable"></table>
+        </div>
+      </article>
+    </section>
+
+    <!-- ================= المحافظ والسجل ================= -->
+    <section class="finView hidden" id="view-wallet">
+      <div class="finMiniStats" id="walletStats"></div>
+
+      <div class="finGrid finGridTwo">
+        <article class="finCard">
+          <div class="finCardHead">
+            <div>
+              <h2 class="finCardTitle">إيداع / خصم يدوي</h2>
+              <p class="finCardSub">ابحث عن العضو ثم نفّذ العملية عبر الخادم وتُسجَّل في السجل تلقائياً</p>
+            </div>
+          </div>
+          <div class="finField">
+            <label for="depQuery">رقم الهاتف أو اسم المستخدم أو الاسم أو رقم العضوية</label>
+            <div class="finLookupRow">
+              <input type="text" id="depQuery" class="finInput" placeholder="مثال: 0928476784 أو @username" autocomplete="off" dir="auto">
+              <button type="button" id="depLookupBtn" class="finBtn finBtnSoft">بحث</button>
+            </div>
+          </div>
+          <div id="depUserBox" class="finLookupBox hidden"></div>
+          <div class="finFormRow">
+            <div class="finField">
+              <label for="depAmount">المبلغ (د.ل)</label>
+              <input type="number" id="depAmount" class="finInput" min="0.5" step="0.5" placeholder="50">
+            </div>
+            <div class="finField">
+              <label for="depType">نوع العملية</label>
+              <select id="depType" class="finSelect">
+                <option value="credit">إيداع رصيد</option>
+                <option value="debit">خصم رصيد</option>
+              </select>
+            </div>
+          </div>
+          <div class="finField">
+            <label for="depNote">السبب / ملاحظة</label>
+            <input type="text" id="depNote" class="finInput" placeholder="مثال: استلام تحويل مصرفي / تسوية / شحن يدوي...">
+          </div>
+          <button type="button" id="depSubmitBtn" class="finBtn finBtnPrimary finBtnBlock">تنفيذ العملية وتحديث الرصيد</button>
+        </article>
+
+        <article class="finCard">
+          <div class="finCardHead">
+            <div>
+              <h2 class="finCardTitle">أرصدة المحافظ</h2>
+              <p class="finCardSub">أعلى 12 محفظة حسب الرصيد الحالي</p>
+            </div>
+          </div>
+          <div class="finTableWrap">
+            <table class="finTable" id="walletsTable"></table>
+          </div>
+        </article>
+      </div>
+
+      <article class="finCard">
+        <div class="finCardHead">
+          <div>
+            <h2 class="finCardTitle">السجل المالي العام</h2>
+            <p class="finCardSub" id="ledgerSub">—</p>
+          </div>
+          <div class="finLedgerTools">
+            <select id="ledgerTypeFilter" class="finSelect finSelectSm" aria-label="نوع الحركة">
+              <option value="all">كل العمليات</option>
+              <option value="card_recharge">شحن الكروت</option>
+              <option value="order_payment">دفع الطلبات</option>
+              <option value="refund">الاسترجاعات</option>
+              <option value="manual">إيداع / خصم يدوي</option>
+              <option value="transfer_in">تحويل وارد</option>
+              <option value="transfer_out">تحويل صادر</option>
+            </select>
+            <input type="text" id="ledgerSearch" class="finInput finInputSm" placeholder="ابحث بالاسم أو الهاتف أو رقم الحركة..." autocomplete="off">
+          </div>
+        </div>
+        <div class="finLedgerStats" id="ledgerStats"></div>
+        <div class="finTableWrap">
+          <table class="finTable" id="ledgerTable"></table>
+        </div>
+        <button type="button" class="finMoreBtn hidden" id="ledgerMoreBtn">عرض المزيد من الحركات</button>
+      </article>
+    </section>
+
+    <!-- ================= كروت الشحن ================= -->
+    <section class="finView hidden" id="view-cards">
+      <div class="finMiniStats finMiniStats4" id="cardStats"></div>
+
+      <article class="finCard">
+        <div class="finCardHead">
+          <div>
+            <h2 class="finCardTitle">توليد دفعة كروت جديدة</h2>
+            <p class="finCardSub">تُولَّد وتُحفظ في قاعدة البيانات عبر الخادم فوراً</p>
+          </div>
+        </div>
+        <div class="finGenRow">
+          <div class="finField">
+            <label for="genDenom">فئة الكارت</label>
+            <select id="genDenom" class="finSelect">
+              <option value="5">5 دينار ليبي</option>
+              <option value="10">10 دينار ليبي</option>
+              <option value="20" selected>20 دينار ليبي</option>
+              <option value="30">30 دينار ليبي</option>
+              <option value="40">40 دينار ليبي</option>
+              <option value="50">50 دينار ليبي</option>
+              <option value="100">100 دينار ليبي</option>
+              <option value="custom">فئة أخرى مخصصة...</option>
+            </select>
+          </div>
+          <div class="finField hidden" id="genCustomWrap">
+            <label for="genCustomDenom">الفئة المخصصة (د.ل)</label>
+            <input type="number" id="genCustomDenom" class="finInput" min="1" max="5000" placeholder="مثال: 25">
+          </div>
+          <div class="finField">
+            <label for="genCount">عدد الكروت</label>
+            <input type="number" id="genCount" class="finInput" min="1" max="500" value="10">
+          </div>
+          <button type="button" id="genCardsBtn" class="finBtn finBtnPrimary">توليد وحفظ الكروت</button>
+        </div>
+        <div id="genOutput" class="finGenOut hidden">
+          <div class="finGenOutHead">
+            <span id="genOutputTitle">تم توليد الكروت بنجاح</span>
+            <button type="button" id="genCopyBtn" class="finBtn finBtnGhost finBtnSm">نسخ القائمة</button>
+          </div>
+          <textarea id="genOutputText" rows="6" readonly dir="ltr"></textarea>
+        </div>
+      </article>
+
+      <article class="finCard">
+        <div class="finCardHead">
+          <div>
+            <h2 class="finCardTitle">كروت الشحن في المنظومة</h2>
+            <p class="finCardSub" id="cardsSub">—</p>
+          </div>
+          <input type="text" id="cardsSearch" class="finInput finInputSm" placeholder="ابحث بالكود أو المستخدم..." autocomplete="off">
+        </div>
+        <div class="finChips" id="cardsChips">
+          <button type="button" class="finChipBtn active" data-filter="all">الكل</button>
+          <button type="button" class="finChipBtn" data-filter="unused">صالحة</button>
+          <button type="button" class="finChipBtn" data-filter="used">مستخدمة</button>
+          <button type="button" class="finChipBtn" data-filter="cancelled">ملغاة</button>
+        </div>
+        <div class="finTableWrap">
+          <table class="finTable" id="cardsTable"></table>
+        </div>
+        <p class="finHint" id="cardsNote"></p>
+      </article>
+    </section>
+
+    <!-- ================= الأمان والصلاحيات ================= -->
+    <section class="finView hidden" id="view-security">
+      <div class="finGrid finGridTwo">
+        <article class="finCard finIdentity">
+          <div class="finAvatarLg" id="secAvatar">م</div>
+          <div style="min-width:0">
+            <div class="finSecName" id="secEmail">—</div>
+            <div class="finSecRole" id="secRole">مالك الموقع — صلاحية كاملة على لوحة المالية</div>
+            <div class="finSecMeta">آخر تحديث للبيانات: <b id="lastUpdatedTxt">—</b></div>
+          </div>
+        </article>
+
+        <article class="finCard">
+          <div class="finCardHead">
+            <div>
+              <h2 class="finCardTitle">قواعد حماية اللوحة</h2>
+              <p class="finCardSub">كيف تُحمى العمليات المالية في تسوق الآن</p>
+            </div>
+          </div>
+          <ul class="finRules">
+            <li>الدخول محصور في حساب مالك الموقع والمشرفين المضافين من لوحة الأدمن فقط، وأي حساب آخر يُرفض تلقائياً.</li>
+            <li>الإيداع والخصم اليدوي يُنفَّذان عبر دالة الخادم <code>admin_deposit_wallet</code> وتُسجَّل الحركة تلقائياً.</li>
+            <li>توليد الكروت وإلغاؤها يتمّان عبر <code>admin_generate_cards</code> و<code>redeem_wallet_card</code>.</li>
+            <li>تسويات المطاعم تُحفظ في السجل باسم <code>store_settlement</code> ولا تُحذف.</li>
+          </ul>
+        </article>
+      </div>
+
+      <article class="finCard">
+        <div class="finCardHead">
+          <div>
+            <h2 class="finCardTitle">العمليات الحساسة</h2>
+            <p class="finCardSub">الإيداعات والخصومات اليدوية — آخر 40 عملية</p>
+          </div>
+        </div>
+        <div class="finTableWrap">
+          <table class="finTable" id="sensitiveTable"></table>
+        </div>
+      </article>
+    </section>
+  </main>
+</div>
+
+<!-- ============ نافذة إغلاق حساب المطعم ============ -->
+<div id="settleModal" class="finModal hidden" role="dialog" aria-modal="true" aria-labelledby="settleTitle">
+  <div class="finModalCard">
+    <div class="finModalHead">
+      <h3 id="settleTitle">إغلاق حساب المطعم</h3>
+      <button type="button" class="finIconBtn" id="settleClose" aria-label="إغلاق">✕</button>
+    </div>
+    <div class="finSettleGrid">
+      <div><span>المبيعات غير المغلقة</span><b id="settleGross">—</b></div>
+      <div><span>عدد الطلبات</span><b id="settleCount">—</b></div>
+      <div><span>آخر رقم طلب</span><b id="settleLastOrder">—</b></div>
+    </div>
+    <div class="finFormRow">
+      <div class="finField">
+        <label for="settleRate">نسبة العمولة (%)</label>
+        <input type="number" id="settleRate" class="finInput" min="0" max="100" step="0.5">
+      </div>
+      <div class="finField">
+        <label for="settlePeriod">نوع الفترة</label>
+        <select id="settlePeriod" class="finSelect">
+          <option value="manual">يدوي</option>
+          <option value="weekly">أسبوعي</option>
+          <option value="monthly">شهري</option>
+        </select>
+      </div>
+    </div>
+    <div class="finField">
+      <label for="settleNote">ملاحظة (اختياري)</label>
+      <input type="text" id="settleNote" class="finInput" placeholder="مثال: تحويل مصرفي / تسوية نقدية...">
+    </div>
+    <div class="finSettlePreview" id="settlePreview"></div>
+    <div class="finModalActions">
+      <button type="button" class="finBtn finBtnGhost" id="settleCancel">إلغاء</button>
+      <button type="button" class="finBtn finBtnPrimary" id="settleConfirm">تأكيد الإغلاق</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ نافذة سجل إغلاقات المطعم ============ -->
+<div id="historyModal" class="finModal hidden" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+  <div class="finModalCard">
+    <div class="finModalHead">
+      <h3 id="historyTitle">سجل الإغلاقات</h3>
+      <button type="button" class="finIconBtn" id="historyClose" aria-label="إغلاق">✕</button>
+    </div>
+    <div id="historyList" class="finHistoryList"></div>
+  </div>
+</div>
+
+<div id="finToast" class="finToast" role="status" aria-live="polite"></div>
+
+<script>
+/* مهلة قصوى: إذا ما اشتغلتش مكتبات الدخول (إنترنت/معاينة تحجب الطلبات) نوضّح للمستخدم بدل الدوران اللانهائي */
+setTimeout(function(){
+  if (window.__finBooted) return;
+  var b = document.getElementById("finGateBody");
+  if (!b) return;
+  b.innerHTML = '<div class="finGateMark">ت</div><h2>تعذر تحميل مكتبات الدخول</h2><p>الصفحة تحتاج اتصالاً بالإنترنت لتحميل مكتبات Google وSupabase.<br>تأكد أنك تفتح الصفحة عبر رابط http/https (وليس بفتح الملف مباشرة)، وأن المعاينة لا تحجب الطلبات الخارجية.<br>رقمك وحسابك مسموحان — هذا ليس رفض صلاحية.</p>';
+}, 9000);
+</script>
+<script type="module" src="finance.js?v=5"></script>
+</body>
+</html>
