@@ -775,3 +775,46 @@ export const ai = aiInstance;
 export { getGenerativeModel };
 
 export const db = {};
+
+/* ============================================================================
+   بوابة الأمان للمحفظة (2026-12-18)
+   الدوال المالية الحساسة لم تعد تُستدعى مباشرة من المتصفح بمفتاح anon
+   (لأن قاعدة البيانات لا ترى هوية Firebase). نوجّهها إلى Edge Function
+   اسمها wallet-api تتحقق من توكن Firebase وتنفّذ العملية بمفتاح الخادم.
+   أي استدعاء قديم في app.js / admin.html / finance.js يبقى كما هو.
+   ملاحظة الانتقال: إذا الدالة لم تُنشر بعد (404) نرجع للسلوك القديم،
+   وبعد تشغيل supabase-wallet-lockdown.sql يفشل المسار القديم بأمان.
+   ============================================================================ */
+const WALLET_SECURE_RPCS = new Set([
+  "admin_deposit_wallet", "admin_get_cards", "admin_generate_cards",
+  "redeem_wallet_card", "user_transfer_wallet", "user_pay_order", "user_refund_order"
+]);
+const _origSupabaseRpc = supabase.rpc.bind(supabase);
+supabase.rpc = async function (fn, args, opts) {
+  if (!WALLET_SECURE_RPCS.has(fn)) return _origSupabaseRpc(fn, args, opts);
+  try {
+    let idToken = "";
+    try {
+      const u = auth.currentUser;
+      if (u && typeof u.getIdToken === "function") idToken = await u.getIdToken();
+    } catch (e) {}
+    const res = await fetch(SUPABASE_URL + "/functions/v1/wallet-api", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        apikey: SUPABASE_ANON_KEY,
+        Authorization: "Bearer " + SUPABASE_ANON_KEY
+      },
+      body: JSON.stringify({ fn: fn, args: args || {}, idToken: idToken })
+    });
+    if (res.status === 404) return _origSupabaseRpc(fn, args, opts);
+    let data = null;
+    try { data = await res.json(); } catch (e) {}
+    if (!res.ok) {
+      return { data: null, error: { message: (data && (data.error || data.message)) || ("HTTP " + res.status) } };
+    }
+    return { data: data, error: null };
+  } catch (e) {
+    return { data: null, error: { message: (e && e.message) ? e.message : "تعذر الاتصال بخدمة المحفظة" } };
+  }
+};
