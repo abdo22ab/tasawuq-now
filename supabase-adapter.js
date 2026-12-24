@@ -791,6 +791,8 @@ const WALLET_SECURE_RPCS = new Set([
   "user_promote_post", "admin_set_featured"
 ]);
 const _origSupabaseRpc = supabase.rpc.bind(supabase);
+let _walletGatewaySqlMissing = false;
+let _walletEdgeMissing = false;
 async function _walletIdToken() {
   try {
     const u = auth.currentUser;
@@ -803,48 +805,57 @@ supabase.rpc = async function (fn, args, opts) {
   const idToken = await _walletIdToken();
 
   // 1) بوابة SQL (wallet_api_start / wallet_api_finish) — لا تحتاج Edge Functions
-  try {
-    const st = await _origSupabaseRpc("wallet_api_start", { p_fn: fn, p_args: args || {}, p_id_token: idToken });
-    if (st && !st.error && st.data && st.data.reqId) {
-      const reqId = st.data.reqId;
-      for (let i = 0; i < 24; i++) {
-        await new Promise((r) => setTimeout(r, 300));
-        const fin = await _origSupabaseRpc("wallet_api_finish", { p_req: reqId });
-        if (fin && fin.error) {
-          return { data: null, error: { message: fin.error.message || "تعذر التحقق من الجلسة" } };
+  if (!_walletGatewaySqlMissing) {
+    try {
+      const st = await _origSupabaseRpc("wallet_api_start", { p_fn: fn, p_args: args || {}, p_id_token: idToken });
+      if (st && st.error && (st.error.code === "PGRST202" || String(st.error.message || "").includes("wallet_api_start"))) {
+        _walletGatewaySqlMissing = true;
+      } else {
+        if (st && !st.error && st.data && st.data.reqId) {
+          const reqId = st.data.reqId;
+          for (let i = 0; i < 24; i++) {
+            await new Promise((r) => setTimeout(r, 300));
+            const fin = await _origSupabaseRpc("wallet_api_finish", { p_req: reqId });
+            if (fin && fin.error) {
+              return { data: null, error: { message: fin.error.message || "تعذر التحقق من الجلسة" } };
+            }
+            if (fin && fin.data && fin.data.done) {
+              return { data: fin.data.result || { ok: false, error: "استجابة غير متوقعة" }, error: null };
+            }
+          }
+          return { data: { ok: false, error: "انتهت مهلة التحقق — تحقق من الإنترنت وحاول مرة أخرى" }, error: null };
         }
-        if (fin && fin.data && fin.data.done) {
-          return { data: fin.data.result || { ok: false, error: "استجابة غير متوقعة" }, error: null };
+        if (st && !st.error && st.data && st.data.ok === false && st.data.error) {
+          return { data: null, error: { message: st.data.error } };
         }
       }
-      return { data: { ok: false, error: "انتهت مهلة التحقق — تحقق من الإنترنت وحاول مرة أخرى" }, error: null };
-    }
-    if (st && !st.error && st.data && st.data.ok === false && st.data.error) {
-      return { data: null, error: { message: st.data.error } };
-    }
-    // لو الدالة غير موجودة (PGRST202) نكمل للمسار التالي
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   // 2) Edge Function wallet-api (اختياري — إن كانت منشورة)
-  try {
-    const res = await fetch(SUPABASE_URL + "/functions/v1/wallet-api", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        apikey: SUPABASE_ANON_KEY,
-        Authorization: "Bearer " + SUPABASE_ANON_KEY
-      },
-      body: JSON.stringify({ fn: fn, args: args || {}, idToken: idToken })
-    });
-    if (res.status !== 404) {
-      let data = null;
-      try { data = await res.json(); } catch (e) {}
-      if (!res.ok) {
-        return { data: null, error: { message: (data && (data.error || data.message)) || ("HTTP " + res.status) } };
+  if (!_walletEdgeMissing) {
+    try {
+      const res = await fetch(SUPABASE_URL + "/functions/v1/wallet-api", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          apikey: SUPABASE_ANON_KEY,
+          Authorization: "Bearer " + SUPABASE_ANON_KEY
+        },
+        body: JSON.stringify({ fn: fn, args: args || {}, idToken: idToken })
+      });
+      if (res.status === 404) {
+        _walletEdgeMissing = true;
+      } else {
+        let data = null;
+        try { data = await res.json(); } catch (e) {}
+        if (!res.ok) {
+          return { data: null, error: { message: (data && (data.error || data.message)) || ("HTTP " + res.status) } };
+        }
+        return { data: data, error: null };
       }
-      return { data: data, error: null };
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
 
   // 3) المسار القديم (يعمل فقط إذا كانت صلاحيات anon مرجّعة)
   return _origSupabaseRpc(fn, args, opts);
