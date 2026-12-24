@@ -29,7 +29,7 @@ import {
   objectFromDb,
   ai,
   getGenerativeModel
-} from "./supabase-adapter.js?v=12";
+} from "./supabase-adapter.js?v=13";
 
 var _chatPushUnsub = null;
 var deleteCountdownTimer = null;
@@ -25820,6 +25820,103 @@ async function hashWalletPin(pin, uid) {
   }
 }
 
+// 🔐 رمز المحفظة السري: يتم التحقق والحفظ في الخادم (wallet_pin_status / verify / set)
+//    لا يُقرأ الـ hash ولا يُكتب من المتصفح بعد تثبيت ملف supabase-lock-all.sql.
+function _walletPinUids(uid) {
+  const list = [uid];
+  try {
+    if (checkIsAbdoUser(uid)) {
+      const canonUid = getAbdoCanonWalletUid();
+      if (canonUid && !list.includes(canonUid)) list.push(canonUid);
+      if (typeof getAbdoUids === "function") {
+        (getAbdoUids() || []).forEach(u => { if (u && !list.includes(u)) list.push(u); });
+      }
+    }
+  } catch (e) {}
+  return list.filter(Boolean);
+}
+
+function _walletPinSb() {
+  return window.supabase || (typeof supabase !== 'undefined' ? supabase : null);
+}
+
+function _isPinRpcMissing(err) {
+  if (!err) return false;
+  const code = String(err.code || "");
+  const msg = String(err.message || err.details || "");
+  return code === "PGRST202" || code === "404" || /could not find the function|does not exist|404/i.test(msg);
+}
+
+export async function hasStoredWalletPin(uid) {
+  if (!uid) return false;
+  const sb = _walletPinSb();
+  if (sb && typeof sb.rpc === "function") {
+    try {
+      const { data, error } = await sb.rpc("wallet_pin_status", { p_uids: _walletPinUids(uid) });
+      if (!error && data && data.ok && typeof data.hasPin === "boolean") return !!data.hasPin;
+    } catch (e) {}
+  }
+  return !!(await getStoredWalletPin(uid));
+}
+
+export async function verifyStoredWalletPin(uid, pin) {
+  if (!uid || !pin) return { ok: false, error: "الرمز السري غير صالح" };
+  const cleanPin = String(pin).trim();
+  const sb = _walletPinSb();
+  if (sb && typeof sb.rpc === "function") {
+    try {
+      const { data, error } = await sb.rpc("wallet_pin_verify", { p_uids: _walletPinUids(uid), p_pin: cleanPin });
+      if (error && !_isPinRpcMissing(error)) {
+        return { ok: false, error: error.message || "تعذر التحقق من الرمز السري" };
+      }
+      if (!error && data && typeof data === "object") {
+        return {
+          ok: !!data.ok,
+          uid: data.uid || uid,
+          locked: !!data.locked,
+          attemptsLeft: data.attemptsLeft,
+          error: data.error || ""
+        };
+      }
+    } catch (e) {}
+  }
+  // مسار احتياطي مؤقت (قبل تثبيت ملف SQL على قاعدة البيانات)
+  const storedHashed = await getStoredWalletPin(uid);
+  if (storedHashed) {
+    for (const u of _walletPinUids(uid)) {
+      if (storedHashed === await hashWalletPin(cleanPin, u)) return { ok: true, uid: u };
+    }
+    return { ok: false, error: "الرمز السري غير صحيح" };
+  }
+  return { ok: false, error: "الرمز السري غير صحيح" };
+}
+
+export async function saveWalletPin(uid, pin, oldPin = "") {
+  if (!uid || !pin) return { ok: false, error: "الرمز السري غير صالح" };
+  const cleanPin = String(pin).trim();
+  const cleanOld = String(oldPin || "").trim();
+  const sb = _walletPinSb();
+  if (sb && typeof sb.rpc === "function") {
+    try {
+      let rpcMissing = false;
+      let allOk = true;
+      let firstErr = "";
+      for (const u of _walletPinUids(uid)) {
+        const { data, error } = await sb.rpc("wallet_pin_set", { p_uid: u, p_pin: cleanPin, p_old_pin: cleanOld });
+        if (error && _isPinRpcMissing(error)) { rpcMissing = true; break; }
+        if (error) { allOk = false; firstErr = firstErr || error.message || "تعذر حفظ الرمز السري"; continue; }
+        if (!data || !data.ok) { allOk = false; firstErr = firstErr || ((data && data.error) || "تعذر حفظ الرمز السري"); }
+      }
+      if (!rpcMissing) {
+        return allOk ? { ok: true } : { ok: false, error: firstErr || "تعذر حفظ الرمز السري" };
+      }
+    } catch (e) {}
+  }
+  // مسار احتياطي مؤقت (قبل تثبيت ملف SQL على قاعدة البيانات)
+  await _legacySaveWalletPin(uid, cleanPin);
+  return { ok: true };
+}
+
 export async function getStoredWalletPin(uid) {
   if (!uid) return null;
   const isAbdo = checkIsAbdoUser(uid);
@@ -25856,7 +25953,7 @@ export async function getStoredWalletPin(uid) {
   return null;
 }
 
-export async function saveWalletPin(uid, pin) {
+async function _legacySaveWalletPin(uid, pin) {
   if (!uid || !pin) return false;
   const isAbdo = checkIsAbdoUser(uid);
   const canonUid = isAbdo ? getAbdoCanonWalletUid() : uid;
@@ -25913,7 +26010,8 @@ window.openWalletPinModal = async function(options = {}) {
   if (alertBox) alertBox.style.display = "none";
 
   // فحص هل المستخدم لديه رمز سري مسبقاً
-  const existingPin = await getStoredWalletPin(me.uid);
+  window._walletPinVerifiedOld = "";
+  const existingPin = await hasStoredWalletPin(me.uid);
 
   if (!existingPin) {
     // لأول مرة: تعيين الرمز السري
@@ -25970,6 +26068,7 @@ window.closeWalletPinModal = function() {
   }
   window._activePinModalContext = null;
   window._pinResetSession = null;
+  window._walletPinVerifiedOld = "";
 };
 
 window.submitSetupWalletPin = async function() {
@@ -26011,7 +26110,23 @@ window.submitSetupWalletPin = async function() {
   if (btn) { btn.disabled = true; btn.textContent = "⏳ جاري حفظ الرمز بأمان..."; }
 
   try {
-    await saveWalletPin(me.uid, pin1);
+    const oldPinForChange = window._walletPinVerifiedOld || "";
+    const saveRes = await saveWalletPin(me.uid, pin1, oldPinForChange);
+    if (!saveRes || !saveRes.ok) {
+      let errMsg = (saveRes && saveRes.error) || "تعذر حفظ الرمز السري";
+      if (!oldPinForChange && /الحالي غير صحيح/.test(errMsg)) {
+        errMsg = "لا يمكن تغيير الرمز السري بدون معرفة الرمز الحالي. لإعادة تعيينه تواصل مع إدارة الموقع.";
+      }
+      if (alertBox) {
+        alertBox.style.display = "block";
+        alertBox.style.background = "#fef2f2";
+        alertBox.style.color = "#991b1b";
+        alertBox.style.border = "1.5px solid #fecaca";
+        alertBox.textContent = "⚠️ " + errMsg;
+      }
+      return;
+    }
+    window._walletPinVerifiedOld = "";
     showToast("🎉 تم حفظ الرمز السري لمحفظتك بنجاح 🔐", "success", 3500);
 
     const ctx = window._activePinModalContext;
@@ -26057,15 +26172,13 @@ window.submitVerifyWalletPin = async function() {
   const isAbdo = checkIsAbdoUser(me.uid);
   const canonUid = isAbdo ? getAbdoCanonWalletUid() : me.uid;
 
-  const storedHashed = await getStoredWalletPin(me.uid);
-  const enteredHashedCanon = await hashWalletPin(entered, canonUid);
-  const enteredHashedRaw = await hashWalletPin(entered, me.uid);
-
-  const isMatch = (storedHashed && (storedHashed === enteredHashedCanon || storedHashed === enteredHashedRaw));
+  const verifyRes = await verifyStoredWalletPin(me.uid, entered);
+  const isMatch = !!(verifyRes && verifyRes.ok);
 
   if (isMatch) {
-    if (canonUid !== me.uid && storedHashed === enteredHashedRaw) {
-      saveWalletPin(canonUid, entered).catch(() => {});
+    window._walletPinVerifiedOld = entered;
+    if (canonUid !== me.uid && verifyRes.uid && verifyRes.uid !== canonUid) {
+      saveWalletPin(canonUid, entered, entered).catch(() => {});
     }
     // الرمز السري صحيح 100%!
     const ctx = window._activePinModalContext;
@@ -26094,7 +26207,14 @@ window.submitVerifyWalletPin = async function() {
       alertBox.style.background = "#fef2f2";
       alertBox.style.color = "#991b1b";
       alertBox.style.border = "1.5px solid #fecaca";
-      alertBox.innerHTML = "❌ <b>الرمز السري غير صحيح!</b> تفقد الرمز أو اضغط على <b>نسيت الرمز السري</b> لاستعادته عبر واتساب.";
+      const failText = (verifyRes && verifyRes.error) || "";
+      if (failText && /قفل/.test(failText)) {
+        alertBox.innerHTML = "⏳ <b>" + escapeHtml(failText) + "</b>";
+      } else if (failText && /متبقي/.test(failText)) {
+        alertBox.innerHTML = "❌ <b>الرمز السري غير صحيح!</b> " + escapeHtml(failText);
+      } else {
+        alertBox.innerHTML = "❌ <b>الرمز السري غير صحيح!</b> تفقد الرمز أو اضغط على <b>نسيت الرمز السري</b> لاستعادته عبر واتساب.";
+      }
     }
     if (vInp) {
       vInp.value = "";
@@ -26249,6 +26369,26 @@ window.confirmPinResetOtp = function() {
 let _wtSelectedRecipient = null;
 let _isSubmittingWalletTransfer = false;
 
+// 💸 حدود تحويلات الأفراد (1000 د.ل/يوم — 5000 د.ل/شهر): عرض المتبقي للمستخدم
+window.refreshTransferLimitsHint = async (uid) => {
+  const box = document.getElementById("wtLimitsHint");
+  if (!box || !uid) return null;
+  try {
+    const sb = getSupabaseClient();
+    if (!sb || typeof sb.rpc !== "function") return null;
+    const { data } = await sb.rpc("wallet_transfer_limits", { p_uid: uid });
+    if (!data || !data.ok) return null;
+    const f = (n) => Number(n || 0).toFixed(2);
+    const near = Number(data.dailyRemaining) <= 0 || Number(data.monthlyRemaining) <= 0;
+    box.style.display = "block";
+    box.style.background = near ? "#fef2f2" : "#eff6ff";
+    box.style.borderColor = near ? "#fecaca" : "#bfdbfe";
+    box.style.color = near ? "#991b1b" : "#1e40af";
+    box.innerHTML = `💸 <b>حدود التحويل بين الأشخاص:</b> اليوم حوّلت ${f(data.dailyUsed)} من ${f(data.dailyLimit)} د.ل (المتبقي <b>${f(data.dailyRemaining)}</b> د.ل)<br>هذا الشهر حوّلت ${f(data.monthlyUsed)} من ${f(data.monthlyLimit)} د.ل (المتبقي <b>${f(data.monthlyRemaining)}</b> د.ل)`;
+    return data;
+  } catch (e) { return null; }
+};
+
 window.openWalletTransferModal = async () => {
   if (!auth.currentUser) {
     callShowToast("⚠️ يرجى تسجيل الدخول أولاً لتحويل الرصيد", "warn");
@@ -26277,6 +26417,7 @@ window.openWalletTransferModal = async () => {
   const wal = await getUserWallet(auth.currentUser.uid);
   updateWalletUI(wal.balance);
   if (balEl) balEl.textContent = wal.balance.toFixed(2);
+  try { await window.refreshTransferLimitsHint(wal.targetUid || auth.currentUser.uid); } catch (e) {}
 };
 
 window.closeWalletTransferModal = () => {
@@ -26514,7 +26655,35 @@ window.submitWalletTransfer = async () => {
     return;
   }
 
-    // 🔐 فتح نافذة الرمز السري المصرفي للمحفظة لتأكيد العملية أو تعيين الرمز لأول مرة
+  // 💸 فحص حدود التحويلات بين الأشخاص (1000 د.ل/يوم — 5000 د.ل/شهر) — الخادم هو صاحب القرار النهائي
+  try {
+    const limSb = getSupabaseClient();
+    if (limSb && typeof limSb.rpc === "function") {
+      const { data: limRes } = await limSb.rpc("wallet_transfer_limits", { p_uid: senderTargetUid });
+      if (limRes && limRes.ok) {
+        const f2 = (n) => Number(n || 0).toFixed(2);
+        let limMsg = "";
+        if (amount > Number(limRes.dailyRemaining || 0) + 0.0001) {
+          limMsg = `⛔ تجاوزت الحد اليومي للتحويلات بين الأشخاص (${f2(limRes.dailyLimit)} د.ل في اليوم). حوّلت اليوم ${f2(limRes.dailyUsed)} د.ل والمتبقي لك ${f2(limRes.dailyRemaining)} د.ل فقط.`;
+        } else if (amount > Number(limRes.monthlyRemaining || 0) + 0.0001) {
+          limMsg = `⛔ تجاوزت الحد الشهري للتحويلات بين الأشخاص (${f2(limRes.monthlyLimit)} د.ل في الشهر). حوّلت هذا الشهر ${f2(limRes.monthlyUsed)} د.ل والمتبقي لك ${f2(limRes.monthlyRemaining)} د.ل فقط.`;
+        }
+        if (limMsg) {
+          if (statusBox) {
+            statusBox.style.display = "block";
+            statusBox.style.background = "#fef2f2";
+            statusBox.style.color = "#991b1b";
+            statusBox.style.border = "1.5px solid #fecaca";
+            statusBox.textContent = limMsg;
+          }
+          callShowToast(limMsg, "warn", 6000);
+          return;
+        }
+      }
+    }
+  } catch (e) {}
+
+  // 🔐 فتح نافذة الرمز السري المصرفي للمحفظة لتأكيد العملية أو تعيين الرمز لأول مرة
   openWalletPinModal({
     action: "transfer",
     amount: amount,
@@ -34947,6 +35116,12 @@ window.openNotificationsCenter = function() {
 
   renderNotificationsList();
 
+  try { if (typeof renderAdminMonitorBox === "function") renderAdminMonitorBox(); } catch (e) {}
+
+  if (typeof isMonitorAdmin === "function" && isMonitorAdmin()) {
+    setTimeout(() => { try { window.loadAdminAlerts({ notify: false }).then(() => window.ackAdminAlerts()); } catch (e) {} }, 900);
+  }
+
 };
 
 window.closeNotificationsCenter = function() {
@@ -34976,7 +35151,7 @@ function updateNotificationsBadge() {
   const smdNotif = document.getElementById("smdNotifBadge");
   const menuDot = document.getElementById("menuNotificationDot");
 
-  const unreadCount = _userNotifications.filter(n => !n.read).length;
+  const unreadCount = _userNotifications.filter(n => !n.read).length + ((typeof isMonitorAdmin === 'function' && isMonitorAdmin()) ? (_monUnread || 0) : 0);
 
   [badge, headerBadge].forEach(b => {
     if (!b) return;
@@ -35069,6 +35244,262 @@ function formatTimeAgo(ts) {
 }
 
 // تشغيل تحميل الإشعارات عند بدء التطبيق
+
+/* ==========================================================================
+   🛡️ المراقبة الكاملة — تنبيهات المالك/الأدمن (admin_monitor_list / admin_monitor_ack)
+   - تسحب التنبيهات من الخادم كل 15 ثانية (عبر البوابة الآمنة — تحقق توكن)
+   - إشعار هاتف + صوت + توست لكل تنبيه جديد (تحويلات كبيرة/صغيرة، محاولات دخول،
+     فشل الرموز السرية، إضافة رصيد، محاولات صلاحيات إدارة...)
+   - تظهر داخل مركز الإشعارات لقسم الأدمن فقط
+   ========================================================================== */
+var _monAlerts = [];
+var _monLastTs = 0;
+var _monSeen = {};
+var _monSeenOrder = [];
+var _monUnread = 0;
+var _monReady = false;
+var _monBusy = false;
+var _monTimer = null;
+var _monUid = null;
+var _monSqlMissing = false;
+
+function _monOwnerUids() {
+  return [
+    "zoSxkP0PGPWx37J6GMQiOjVgiMC3",
+    "NrYY8We8VDgBiEk98bbxvkyfq2N2",
+    "ccnyswY29Idcx9e56RtIWkzfsKQ2",
+    "WSnolayKdiTgDvAj5psB4YRtZuG3",
+    "admin_client_1792952590074"
+  ];
+}
+
+function isMonitorAdmin() {
+  try {
+    const me = (typeof auth !== "undefined" && auth) ? auth.currentUser : null;
+    if (!me) return false;
+    if (_monOwnerUids().indexOf(me.uid) >= 0) return true;
+    if (typeof hasAdminPrivilege === "function" && hasAdminPrivilege()) return true;
+    return false;
+  } catch (e) { return false; }
+}
+window.isMonitorAdmin = isMonitorAdmin;
+
+function _monResetState() {
+  _monAlerts = [];
+  _monLastTs = 0;
+  _monSeen = {};
+  _monSeenOrder = [];
+  _monUnread = 0;
+  _monReady = false;
+}
+
+function _monMarkSeen(id) {
+  if (_monSeen[id]) return;
+  _monSeen[id] = true;
+  _monSeenOrder.push(id);
+  while (_monSeenOrder.length > 400) {
+    const old = _monSeenOrder.shift();
+    delete _monSeen[old];
+  }
+}
+
+function _monKindIcon(kind, severity) {
+  if (severity === "danger") return "🚨";
+  switch (kind) {
+    case "transfer_out": return "📤";
+    case "transfer_in": return "📥";
+    case "card_recharge": return "💳";
+    case "admin_credit": return "👑";
+    case "admin_debit": return "👑";
+    case "order_payment": return "🧾";
+    case "order_refund": return "↩️";
+    case "balance_change": return "⚖️";
+    case "wallet_created": return "🆕";
+    case "wallet_pin_failed": return "🔐";
+    case "wallet_pin_locked": return "🔐";
+    case "wallet_pin_locked_try": return "🔐";
+    case "wallet_pin_changed": return "🔑";
+    case "wallet_pin_change_failed": return "🔐";
+    case "login_pin_failed": return "🔐";
+    case "login_pin_locked": return "🔐";
+    case "login_pin_locked_try": return "🔐";
+    case "login_pin_changed": return "🔑";
+    case "login_pin_unknown_phone": return "🔐";
+    case "admin_denied": return "🛑";
+    case "transfer_limit_hit": return "⛔";
+    case "card_redeem_failed": return "💳";
+    case "gateway_error": return "⚠️";
+    default: return "🛡️";
+  }
+}
+
+// دمج التنبيهات الجديدة + إشعار الجهاز لكل تنبيه جديد (ليس عند أول تحميل)
+function _monIngest(alerts, notify) {
+  const fresh = [];
+  (alerts || []).forEach(a => {
+    if (!a || a.id == null) return;
+    const key = String(a.id);
+    const isNew = !_monSeen[key];
+    _monMarkSeen(key);
+    if (a.ts && a.ts > _monLastTs) _monLastTs = a.ts;
+    if (isNew) {
+      _monAlerts.push(a);
+      if (notify && _monReady) fresh.push(a);
+    }
+  });
+  _monAlerts.sort((x, y) => (y.ts || 0) - (x.ts || 0) || (y.id || 0) - (x.id || 0));
+  if (_monAlerts.length > 200) _monAlerts = _monAlerts.slice(0, 200);
+
+  fresh.forEach(a => {
+    const title = a.title || "تنبيه مراقبة";
+    const body = a.body || "";
+    try {
+      if (typeof showDeviceNotification === "function") {
+        showDeviceNotification(title, {
+          body: body,
+          icon: "/icon-192.png",
+          tag: "mon_" + a.id,
+          data: { url: window.location.origin }
+        });
+      }
+    } catch (e) {}
+    try {
+      if (a.severity === "danger" && typeof playRestaurantBell === "function") playRestaurantBell("new_order");
+    } catch (e) {}
+    try {
+      if (typeof showToast === "function") {
+        showToast(title + (body ? (" — " + body) : ""), a.severity === "info" ? "info" : "warn", 6000);
+      }
+    } catch (e) {}
+  });
+}
+
+window.loadAdminAlerts = async function (opts) {
+  opts = opts || {};
+  const notify = opts.notify !== false;
+  const me = (typeof auth !== "undefined" && auth) ? auth.currentUser : null;
+  if (!me || !isMonitorAdmin()) return;
+  if (_monBusy) return;
+  if (_monUid !== me.uid) { _monUid = me.uid; _monResetState(); }
+  const sb = window.supabase || (typeof supabase !== "undefined" ? supabase : null);
+  if (!sb || typeof sb.rpc !== "function") return;
+  _monBusy = true;
+  try {
+    const since = _monReady ? Math.max(0, _monLastTs - 3000) : 0;
+    const { data, error } = await sb.rpc("admin_monitor_list", { p_since: since, p_limit: 80, p_only_unread: false });
+    if (error) {
+      const m = String(error.message || "");
+      if (/غير مصرح بها|could not find|does not exist|PGRST202/i.test(m)) _monSqlMissing = true;
+      return;
+    }
+    if (!data || !data.ok) return;
+    _monSqlMissing = false;
+    _monUnread = Number(data.unread || 0);
+    _monIngest(data.alerts || [], notify);
+    if (data.latestTs && data.latestTs > _monLastTs) _monLastTs = data.latestTs;
+    _monReady = true;
+    try { if (typeof renderAdminMonitorBox === "function") renderAdminMonitorBox(); } catch (e) {}
+    try { if (typeof updateNotificationsBadge === "function") updateNotificationsBadge(); } catch (e) {}
+  } catch (e) {
+  } finally {
+    _monBusy = false;
+  }
+};
+
+function _monEsc(v) {
+  return String(v == null ? "" : v).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function _monTimeAgo(ts) {
+  const diff = Math.max(0, Date.now() - Number(ts || 0));
+  const m = Math.floor(diff / 60000);
+  if (m < 1) return "الآن";
+  if (m < 60) return "منذ " + m + " دقيقة";
+  const h = Math.floor(m / 60);
+  if (h < 24) return "منذ " + h + " ساعة";
+  const d = new Date(Number(ts));
+  const pad = (x) => String(x).padStart(2, "0");
+  return pad(d.getDate()) + "/" + pad(d.getMonth() + 1) + " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+}
+
+window.renderAdminMonitorBox = function () {
+  const listWrap = document.getElementById("notificationsList");
+  if (!listWrap) return;
+  let box = document.getElementById("adminMonitorBox");
+  const show = isMonitorAdmin();
+  if (!show) {
+    if (box) box.style.display = "none";
+    return;
+  }
+  if (!box) {
+    box = document.createElement("div");
+    box.id = "adminMonitorBox";
+    box.style.cssText = "margin:0 0 14px;padding:12px;border-radius:14px;background:#fff;border:1.5px solid #fecaca;box-shadow:0 2px 10px rgba(239,68,68,.08)";
+    listWrap.parentNode.insertBefore(box, listWrap);
+  }
+  box.style.display = "block";
+  const rows = _monAlerts.map(a => {
+    const sev = a.severity || "info";
+    const color = sev === "danger" ? "#dc2626" : (sev === "warn" ? "#d97706" : "#0284c7");
+    const bg = sev === "danger" ? "#fef2f2" : (sev === "warn" ? "#fffbeb" : "#f0f9ff");
+    const bd = sev === "danger" ? "#fecaca" : (sev === "warn" ? "#fde68a" : "#bae6fd");
+    const who = [];
+    if (a.actorName) who.push(a.actorName);
+    if (a.actorPhone) who.push("📞 " + a.actorPhone);
+    if (!a.actorName && a.actorUid) who.push("ID: " + String(a.actorUid).slice(0, 10));
+    const amt = (a.amount != null && Number(a.amount) > 0) ? (" — " + Number(a.amount).toFixed(2) + " د.ل") : "";
+    return `<div style="padding:9px 10px;border-radius:12px;background:${bg};border:1px solid ${bd};margin-bottom:8px">
+      <div style="display:flex;align-items:flex-start;gap:8px">
+        <div style="font-size:18px;line-height:1.2">${_monKindIcon(a.kind, sev)}</div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:900;font-size:12.5px;color:${color}">${_monEsc(a.title)}</div>
+          <div style="font-size:11.5px;font-weight:700;color:#334155;line-height:1.6;margin-top:3px;word-break:break-word">${_monEsc(a.body)}</div>
+          <div style="font-size:10.5px;font-weight:700;color:#64748b;margin-top:4px">${who.length ? _monEsc(who.join(" • ")) + " • " : ""}${_monEsc(_monTimeAgo(a.ts))}</div>
+        </div>
+      </div>
+    </div>`;
+  }).join("");
+  box.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
+      <div style="font-weight:900;font-size:13px;color:#991b1b">🛡️ مراقبة الموقع ${_monUnread > 0 ? `<span style="display:inline-block;background:#dc2626;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-inline-start:4px">${_monUnread} جديد</span>` : ""}</div>
+      <div style="display:flex;gap:6px">
+        <button type="button" onclick="loadAdminAlerts({notify:false})" style="background:#fff;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:800;cursor:pointer">تحديث</button>
+        <button type="button" onclick="ackAdminAlerts()" style="background:#dc2626;border:none;color:#fff;border-radius:8px;padding:4px 9px;font-size:11px;font-weight:800;cursor:pointer">تعليم كمقروء</button>
+      </div>
+    </div>
+    ${_monSqlMissing ? `<div style="padding:10px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:11.5px;font-weight:800;margin-bottom:8px">⚠️ المراقبة غير مفعّلة على الخادم بعد — شغّل ملف supabase-monitor.sql في Supabase → SQL Editor.</div>` : ""}
+    ${rows || `<div style="padding:14px;text-align:center;color:#64748b;font-size:12px;font-weight:800">لا توجد تنبيهات مراقبة حتى الآن</div>`}
+    <div style="font-size:10.5px;color:#94a3b8;font-weight:700;margin-top:4px">تحديث تلقائي كل 15 ثانية — التنبيهات القديمة تُحذف تلقائياً بعد 90 يوم.</div>
+  `;
+};
+
+window.ackAdminAlerts = async function () {
+  const me = (typeof auth !== "undefined" && auth) ? auth.currentUser : null;
+  if (!me || !isMonitorAdmin()) return;
+  const sb = window.supabase || (typeof supabase !== "undefined" ? supabase : null);
+  if (!sb || typeof sb.rpc !== "function") return;
+  _monUnread = 0;
+  try { if (typeof renderAdminMonitorBox === "function") renderAdminMonitorBox(); } catch (e) {}
+  try { if (typeof updateNotificationsBadge === "function") updateNotificationsBadge(); } catch (e) {}
+  try { await sb.rpc("admin_monitor_ack", { p_up_to: _monLastTs || 0 }); } catch (e) {}
+};
+
+window.startAdminMonitor = function () {
+  if (_monTimer) return;
+  _monTimer = setInterval(() => {
+    try {
+      if (document.hidden) return;
+      if (isMonitorAdmin()) window.loadAdminAlerts({ notify: true });
+    } catch (e) {}
+  }, 15000);
+};
+
+setTimeout(() => {
+  try {
+    window.startAdminMonitor();
+    if (isMonitorAdmin()) window.loadAdminAlerts({ notify: false });
+  } catch (e) {}
+}, 3500);
 
 setTimeout(loadUserNotifications, 1000);
 
