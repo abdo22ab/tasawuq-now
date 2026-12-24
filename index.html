@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=276').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=278').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -2175,6 +2175,8 @@ window.openInbox = window.openInbox || function() {
 
       </div>
 
+      <div id="wtLimitsHint" style="display:none;margin-top:8px;padding:8px 10px;border-radius:10px;background:#eff6ff;border:1px solid #bfdbfe;color:#1e40af;font-size:11.5px;font-weight:800;line-height:1.6">حدود التحويل بين الأشخاص: 1000 د.ل يومياً / 5000 د.ل شهرياً</div>
+
     </div>
 
     <!-- حقل ملاحظة / رسالة التحويل -->
@@ -4140,7 +4142,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=312"></script>
+<script type="module" src="app.js?v=314"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
