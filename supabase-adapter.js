@@ -788,7 +788,8 @@ export const db = {};
 const WALLET_SECURE_RPCS = new Set([
   "admin_deposit_wallet", "admin_get_cards", "admin_generate_cards",
   "redeem_wallet_card", "user_transfer_wallet", "user_pay_order", "user_refund_order",
-  "user_promote_post", "admin_set_featured"
+  "user_promote_post", "admin_set_featured",
+  "admin_monitor_list", "admin_monitor_ack"
 ]);
 const _origSupabaseRpc = supabase.rpc.bind(supabase);
 let _walletGatewaySqlMissing = false;
