@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=273').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=276').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -88,7 +88,7 @@ window.openInbox = window.openInbox || function() {
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=244">
+<link rel="stylesheet" href="style.css?v=245">
 
 <!-- وسوم تحسين محركات البحث ومشاركة الروابط (SEO & Social Sharing) -->
 
@@ -809,6 +809,14 @@ window.openInbox = window.openInbox || function() {
             <span>💬</span> <span>إرسال كود التحقق عبر واتساب</span>
           </button>
 
+          <div id="authWaPinDetectedBadge" class="hidden" style="margin-top:9px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:11px;padding:8px 11px;font-size:12px;font-weight:800;color:#1d4ed8;text-align:center">
+            ✅ هذا الرقم لديه رمز سري! يمكنك الدخول فوراً بالرمز بدون كود واتساب 👇
+          </div>
+
+          <button id="authWaPinShortcutBtn" type="button" onclick="openPhoneLoginPinStep()" style="width:100%;box-sizing:border-box;padding:12px;border-radius:12px;font-size:13.5px;font-weight:900;background:rgba(2,132,199,0.1);color:#0284c7;border:1.5px solid #0284c7;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:9px">
+            <span>🔑</span> <span>الدخول السريع بالرمز السري (بدون كود واتساب)</span>
+          </button>
+
           <div style="margin-top:14px;background:#f0fdf4;border:1px dashed #86efac;border-radius:12px;padding:9px 12px;display:flex;align-items:center;gap:8px">
             <span style="font-size:20px">🛡️</span>
             <div style="font-size:11.5px;color:#166534;font-weight:700;line-height:1.4">
@@ -853,6 +861,28 @@ window.openInbox = window.openInbox || function() {
           <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:12px">
             <div id="authWaTimerBox" style="color:var(--muted)">إعادة المحاولة بعد: <b id="authWaTimerCount" style="color:var(--text)">45</b> ثانية</div>
             <button id="authWaResendBtn" type="button" onclick="resendWhatsAppOtp()" class="hidden" style="background:none;border:none;color:#059669;font-weight:800;cursor:pointer;padding:4px 6px;font-size:12px">🔄 إعادة توليد الكود</button>
+            <button type="button" onclick="backToWaPhoneStep()" style="background:none;border:none;color:var(--muted);font-weight:700;cursor:pointer;padding:4px 6px;font-size:12px">✏️ تغيير الرقم</button>
+          </div>
+        </div>
+
+        <div id="authWaStepPin" class="hidden">
+          <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:14px;padding:12px;margin-bottom:12px;text-align:center">
+            <div style="font-size:24px;margin-bottom:4px">🔑</div>
+            <div style="font-size:12.5px;color:#1d4ed8;font-weight:800">الدخول السريع برمز الحساب السري:</div>
+            <div id="authWaPinTargetPhone" style="font-size:16px;font-weight:900;color:#1e3a8a;direction:ltr;margin-top:2px">091XXXXXXX</div>
+          </div>
+
+          <div style="margin-bottom:12px">
+            <label style="font-size:12px;font-weight:800;color:var(--text);display:block;margin-bottom:6px;text-align:center">🔒 أدخل الرمز السري للدخول (6 أرقام)</label>
+            <input id="authWaLoginPinInput" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6);if(this.value.length===6&&typeof submitPhoneLoginPin==='function')submitPhoneLoginPin();" style="width:100%;box-sizing:border-box;padding:12px;border:2px solid #0284c7;border-radius:12px;font-size:24px;letter-spacing:10px;text-align:center;font-weight:900;background:var(--bg);color:var(--text);font-family:monospace">
+          </div>
+
+          <button id="authWaPinConfirmBtn" type="button" onclick="submitPhoneLoginPin()" style="width:100%;box-sizing:border-box;padding:13px;border-radius:12px;font-size:14.5px;font-weight:900;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 3px 10px rgba(2,132,199,0.25)">
+            <span>⚡</span> <span>دخول فوري بالرمز السري</span>
+          </button>
+
+          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:12px">
+            <button type="button" onclick="switchFromPinToOtp()" style="background:none;border:none;color:#059669;font-weight:800;cursor:pointer;padding:4px 6px;font-size:12px">📲 نسيت الرمز؟ دخول بكود واتساب</button>
             <button type="button" onclick="backToWaPhoneStep()" style="background:none;border:none;color:var(--muted);font-weight:700;cursor:pointer;padding:4px 6px;font-size:12px">✏️ تغيير الرقم</button>
           </div>
         </div>
@@ -1091,9 +1121,12 @@ window.openInbox = window.openInbox || function() {
 
     </div>
 
-    <div style="margin-top:10px;text-align:center">
+    <div style="margin-top:10px;text-align:center;display:flex;flex-wrap:wrap;justify-content:center;gap:8px">
       <button type="button" onclick="openWalletPinModal({ action: 'manage' })" style="background:rgba(2,132,199,0.08);border:1px dashed #0284c7;color:#0284c7;font-size:12px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 14px;border-radius:20px;transition:background 0.15s ease">
         <span>🔐</span> <span>الرمز السري للمحفظة</span>
+      </button>
+      <button type="button" onclick="openLoginPinModal({ mode: 'manage' })" style="background:rgba(5,150,105,0.08);border:1px dashed #059669;color:#059669;font-size:12px;font-weight:800;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:6px 14px;border-radius:20px;transition:background 0.15s ease">
+        <span>🔑</span> <span>رمز الدخول السريع بالهاتف</span>
       </button>
     </div>
 
@@ -3450,6 +3483,24 @@ window.openInbox = window.openInbox || function() {
         </button>
       </div>
 
+      <!-- 🔑 بطاقة الرمز السري لتسجيل الدخول السريع (داخل تعديل البيانات الشخصية) -->
+      <div id="editProfileLoginPinCard" class="field" style="margin-top:14px;margin-bottom:6px;padding-top:14px;border-top:1.5px dashed var(--border)">
+        <label>🔑 الرمز السري لتسجيل الدخول السريع (منفصل عن رمز المحفظة)</label>
+        <div style="background:var(--bg);border:1.5px solid var(--border);border-radius:14px;padding:12px 14px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div style="flex:1">
+            <div id="editProfileLoginPinTitle" style="font-size:14px;font-weight:900;color:var(--text)">جاري التحقق من حالة الرمز...</div>
+            <div id="editProfileLoginPinStatus" style="font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.45">
+              أضف رمزاً سرياً (6 أرقام) لتسجيل الدخول مستقبلاً برقم هاتفك فوراً بدون كود واتساب.
+            </div>
+          </div>
+          <span id="editProfileLoginPinIcon" style="font-size:24px;flex-shrink:0">🔑</span>
+        </div>
+        <button type="button" id="btnEditProfileLoginPin" onclick="openLoginPinModal({ mode: 'manage' })" class="btnMain" style="margin-top:0;margin-bottom:0;padding:12px;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;font-weight:900;width:100%;border-radius:12px;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 3px 10px rgba(2,132,199,0.25)">
+          <span>🔑</span>
+          <span id="btnEditProfileLoginPinLabel">إضافة / تعديل رمز تسجيل الدخول السريع</span>
+        </button>
+      </div>
+
     </div>
 
       </div>
@@ -4089,7 +4140,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=310"></script>
+<script type="module" src="app.js?v=312"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
@@ -4740,6 +4791,33 @@ window.openInbox = window.openInbox || function() {
 <input type="file" id="directProfileCoverInput" accept="image/*" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleDirectProfileCoverUpload(event)">
 
 <!-- 🔒 نافذة إغلاق حساب المطعم -->
+<div id="loginPinModalOverlay" class="overlay hidden" style="z-index:12010;align-items:center" onclick="if(event.target===this)closeLoginPinModal()">
+  <div class="sheet" style="max-width:410px;border-radius:20px;padding:22px 18px;box-shadow:0 16px 40px rgba(0,0,0,0.3)">
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
+      <div style="display:flex;align-items:center;gap:8px">
+        <span style="font-size:22px">🔑</span>
+        <h3 style="margin:0;font-size:16px;font-weight:900">رمز الدخول السريع بالهاتف</h3>
+      </div>
+      <button type="button" class="universalCloseBtn" onclick="closeLoginPinModal()" title="إغلاق">✕</button>
+    </div>
+    <p id="loginPinModalDesc" style="margin:0 0 12px;font-size:12.5px;color:var(--muted);line-height:1.55">
+      عيّن رمزاً سرياً من 6 أرقام لتسجيل الدخول مستقبلاً برقم هاتفك فوراً بدون انتظار كود واتساب. <b>هذا الرمز منفصل تماماً عن الرمز السري للمحفظة.</b>
+    </p>
+    <div style="margin-bottom:10px">
+      <label style="font-size:12px;font-weight:800;display:block;margin-bottom:5px">الرمز السري للدخول (6 أرقام)</label>
+      <input type="password" id="loginPinInput1" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)" style="width:100%;box-sizing:border-box;height:46px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:22px;font-weight:900;text-align:center;letter-spacing:8px">
+    </div>
+    <div style="margin-bottom:14px">
+      <label style="font-size:12px;font-weight:800;display:block;margin-bottom:5px">تأكيد الرمز السري</label>
+      <input type="password" id="loginPinInput2" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)" style="width:100%;box-sizing:border-box;height:46px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:22px;font-weight:900;text-align:center;letter-spacing:8px">
+    </div>
+    <div style="display:flex;gap:8px">
+      <button type="button" id="btnSaveLoginPin" onclick="submitSetupLoginPin()" class="btnMain" style="flex:1;background:#059669;color:#fff;font-weight:900;padding:11px;font-size:14px">💾 حفظ رمز الدخول</button>
+      <button type="button" onclick="closeLoginPinModal()" class="btnGhost" style="padding:11px 14px;font-size:13px">لاحقاً</button>
+    </div>
+  </div>
+</div>
+
 <div id="storeCloseAccountOverlay" class="overlay hidden" style="z-index:7600" onclick="if(event.target===this)closeStoreCloseModal()">
   <div class="sheet" style="max-width:440px;border-radius:18px;padding:16px">
     <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
