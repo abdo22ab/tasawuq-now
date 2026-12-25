@@ -744,7 +744,8 @@ import {
   GoogleAuthProvider,
   signInWithPopup,
   signInWithEmailAndPassword,
-  createUserWithEmailAndPassword
+  createUserWithEmailAndPassword,
+  updatePassword
 } from "https://www.gstatic.com/firebasejs/12.8.0/firebase-auth.js";
 import {
   getAI,
@@ -763,7 +764,7 @@ const firebaseConfig = {
 
 const fbApp = getApps().length ? getApp() : initializeApp(firebaseConfig);
 export const auth = getAuth(fbApp);
-export { onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword };
+export { onAuthStateChanged, signOut, GoogleAuthProvider, signInWithPopup, signInWithEmailAndPassword, createUserWithEmailAndPassword, updatePassword };
 
 let aiInstance = null;
 try {
