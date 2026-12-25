@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=278').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=281').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -750,162 +750,303 @@ window.openInbox = window.openInbox || function() {
 
 <!-- ============================================ -->
 
-<div id="authOverlay" class="overlay fullscreen hidden">
+<!-- ============================================ -->
+<!-- 🆕 صفحة تسجيل الدخول الجديدة (الرئيسية / الهاتف والرمز السري / كود واتساب / جوجل / حساب جديد / زائر) -->
+<!-- ============================================ -->
+<style id="tasawuqAuthUiStyle">
+#authOverlay{
+  --r-navy:#0b2a43;--r-sky:#4fb0f0;--r-soft:#e0f4fe;--r-amber:#f6b232;--r-blue:#0369a1;--r-link:#0369a1;
+  --r-muted:#4b6479;--r-line:#cfdde8;--r-bg:#f3f7fb;--r-card:#ffffff;--r-ink:#0b2a43;--r-ink2:#37506a;
+  --r-in-line:#bfd0dd;--r-in-bg:#ffffff;--r-cc-bg:#eef5fa;--r-cc-line:#dbe6ee;--r-note-bg:#eef5fa;
+  --r-acct-bg:#f4fbff;--r-off-bg:#e4ecf3;--r-off-ink:#8aa2b6;--r-err:#b42318;
+  --r-ok-bg:#f4fbff;--r-ok-line:#cfe3f1;--r-warn-bg:#fffaf2;--r-warn-line:#f0dcc3;
+  position:fixed;inset:0;z-index:7000;display:block;background:var(--r-bg);color:var(--r-ink);
+  overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;line-height:1.5;
+  font-family:'Cairo',system-ui,-apple-system,'Segoe UI',Tahoma,sans-serif;
+}
+#authOverlay.hidden{display:none!important}
+html.dark-mode #authOverlay{
+  --r-soft:#12324e;--r-muted:#a3b8cc;--r-line:#22364e;--r-bg:#070c16;--r-card:#0f1929;
+  --r-ink:#f1f5f9;--r-ink2:#c7d6e6;--r-in-line:#2a405b;--r-in-bg:#0c1626;--r-cc-bg:#122238;--r-cc-line:#22364e;
+  --r-note-bg:#122238;--r-acct-bg:#0d2238;--r-off-bg:#18263a;--r-off-ink:#6f87a0;--r-err:#fca5a5;--r-link:#7dd3fc;
+  --r-ok-bg:#0d2238;--r-ok-line:#1d4263;--r-warn-bg:#231a0c;--r-warn-line:#4a3413;
+}
+#authOverlay *,#authOverlay *::before,#authOverlay *::after{box-sizing:border-box}
+#authOverlay h1,#authOverlay h2,#authOverlay h3,#authOverlay p{margin:0}
+#authOverlay button{font-family:inherit;cursor:pointer}
+#authOverlay a{text-decoration:none;color:inherit}
+#authOverlay .r-screen{display:none;position:relative;width:100%;max-width:430px;min-height:100vh;min-height:100dvh;margin:0 auto;background:var(--r-card);overflow:hidden;flex-direction:column;color:var(--r-ink)}
+#authOverlay .r-screen.active{display:flex}
+#authOverlay .r-btn{display:flex;align-items:center;justify-content:center;gap:10px;min-height:54px;width:100%;padding:10px 16px;border-radius:18px;border:1.5px solid var(--r-line);background:var(--r-card);color:var(--r-ink);font-weight:700;font-size:16px;line-height:1.3;transition:transform .12s ease,opacity .2s ease}
+#authOverlay .r-btn:active{transform:scale(.98)}
+#authOverlay .r-btn.amber{background:var(--r-amber);border-color:var(--r-amber);color:#0b2a43}
+#authOverlay .r-btn.soft{background:var(--r-soft);border-color:var(--r-soft);color:var(--r-ink)}
+#authOverlay .r-btn[disabled]{background:var(--r-off-bg);border-color:var(--r-off-bg);color:var(--r-off-ink);cursor:not-allowed;transform:none}
+#authOverlay .r-link{display:flex;align-items:center;justify-content:center;min-height:44px;color:var(--r-link);font-weight:700;font-size:15px;background:none;border:0;width:100%;padding:4px 8px}
+#authOverlay .r-link.muted{color:var(--r-muted);font-size:14px;font-weight:600}
+#authOverlay .r-link[disabled]{opacity:.55;cursor:default}
+#authOverlay .r-g{width:26px;height:26px;border-radius:50%;border:1.5px solid var(--r-blue);color:var(--r-blue);display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;flex:0 0 auto;line-height:1}
+#authOverlay .r-g.big{width:52px;height:52px;font-size:28px;border-width:2.5px;background:var(--r-card)}
+html.dark-mode #authOverlay .r-g{border-color:#7dd3fc;color:#7dd3fc;background:transparent}
+html.dark-mode #authOverlay .r-g.big{background:var(--r-card)}
+/* الرئيسية */
+#authOverlay .r-home{background:linear-gradient(170deg,#0b2a43 0%,#0f4c81 50%,#4fb0f0 100%);color:#fff}
+#authOverlay .r-hero{position:relative;flex:1;min-height:372px}
+#authOverlay .r-ring{position:absolute;top:34px;left:50%;width:340px;height:340px;margin-left:-170px;border-radius:50%;border:1.5px dashed rgba(255,255,255,.25);pointer-events:none}
+#authOverlay .r-glow{position:absolute;top:74px;left:50%;width:260px;height:260px;margin-left:-130px;border-radius:50%;background:radial-gradient(circle,rgba(246,178,50,.35),rgba(246,178,50,0) 70%);pointer-events:none}
+#authOverlay .r-brand{position:absolute;top:22px;left:0;right:0;text-align:center;font-weight:800;font-size:22px;color:#fff}
+#authOverlay .r-logo{position:absolute;top:170px;left:50%;width:116px;height:116px;margin-left:-58px;border-radius:50%;background:#0f2f57;border:4px solid #f1d58a;display:flex;align-items:center;justify-content:center;box-shadow:0 0 0 12px rgba(246,178,50,.18)}
+#authOverlay .r-fc{position:absolute;width:104px;padding:12px 10px;border-radius:22px;display:flex;flex-direction:column;align-items:center;gap:8px;box-shadow:0 18px 34px rgba(3,20,45,.35);font-size:13px;font-weight:700;line-height:1.2}
+#authOverlay .r-fc.w{background:#fff;color:#0b2a43}
+#authOverlay .r-fc.g2{background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.3);color:#fff}
+#authOverlay .r-fc.a{background:#f6b232;color:#0b2a43}
+#authOverlay .r-sheet{position:relative;background:#fff;color:#0b2a43;border-radius:34px 34px 0 0;padding:26px 22px calc(20px + env(safe-area-inset-bottom,0));display:flex;flex-direction:column;gap:10px;box-shadow:0 -20px 50px rgba(3,20,45,.35)}
+#authOverlay .r-sheet h1{font-size:25px;font-weight:800;text-align:center;color:#0b2a43}
+#authOverlay .r-sheet p{font-size:14px;color:#4b6479;text-align:center;margin-bottom:6px}
+#authOverlay .r-sheet .r-btn{color:#0b2a43;background:#fff;border-color:#cfdde8}
+#authOverlay .r-sheet .r-btn.amber{background:#f6b232;border-color:#f6b232;color:#0b2a43}
+#authOverlay .r-sheet .r-btn.soft{background:#e0f4fe;border-color:#e0f4fe;color:#0b2a43}
+#authOverlay .r-sheet .r-link{color:#0369a1}
+html.dark-mode #authOverlay .r-sheet h1,
+html.dark-mode #authOverlay .r-sheet p,
+html.dark-mode #authOverlay .r-sheet b,
+html.dark-mode #authOverlay .r-sheet strong{color:inherit !important}
+/* الشريط العلوي */
+#authOverlay .r-top{background:#4fb0f0;color:#fff;border-radius:0 0 28px 28px;padding:calc(14px + env(safe-area-inset-top,0)) 20px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px;min-height:76px}
+#authOverlay .r-back{width:44px;height:44px;border-radius:14px;background:rgba(255,255,255,.28);border:0;display:flex;align-items:center;justify-content:center;color:#fff;flex:0 0 auto;padding:0}
+#authOverlay .r-back:active{background:rgba(255,255,255,.42)}
+#authOverlay .r-steps{display:flex;align-items:center;gap:8px;font-size:13.5px;font-weight:700;color:#fff}
+#authOverlay .r-steps span{display:flex;gap:4px}
+#authOverlay .r-steps i{display:block;width:26px;height:6px;border-radius:3px;background:rgba(255,255,255,.45)}
+#authOverlay .r-steps i.on{background:#fff}
+/* المحتوى */
+#authOverlay .r-body{padding:22px 24px 0;display:flex;flex-direction:column;gap:14px;flex:1}
+#authOverlay .r-body h2{font-size:27px;font-weight:800;line-height:1.3;color:var(--r-ink)}
+#authOverlay .r-sub{font-size:15px;color:var(--r-muted);margin-top:-8px;line-height:1.6}
+#authOverlay .r-fld{display:flex;flex-direction:column;gap:6px}
+#authOverlay .r-fld label{font-size:14px;font-weight:700;color:var(--r-ink2)}
+#authOverlay .r-in{height:52px;width:100%;border:1.5px solid var(--r-in-line);border-radius:14px;padding:0 16px;font-family:inherit;font-weight:500;font-size:16px;color:var(--r-ink);background:var(--r-in-bg);outline:none;transition:border-color .15s,box-shadow .15s;-webkit-appearance:none;appearance:none}
+#authOverlay .r-in::placeholder{color:#9ab0c2;font-weight:400;letter-spacing:0}
+#authOverlay .r-in:focus{border-color:var(--r-blue);box-shadow:0 0 0 3px rgba(79,176,240,.28)}
+#authOverlay .r-in.ltr{direction:ltr;text-align:left}
+#authOverlay .r-in.r-otp{font-size:26px;letter-spacing:10px;font-weight:800;text-align:center;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:0 8px 0 18px}
+#authOverlay .r-phone{display:flex;gap:8px;direction:ltr}
+#authOverlay .r-cc{flex:0 0 76px;height:52px;border-radius:14px;background:var(--r-cc-bg);border:1.5px solid var(--r-cc-line);display:flex;align-items:center;justify-content:center;font-weight:700;color:var(--r-ink2);font-size:15px}
+#authOverlay .r-pw{position:relative}
+#authOverlay .r-pw .r-in{padding-right:56px}
+#authOverlay .r-eye{position:absolute;right:4px;top:4px;width:44px;height:44px;border:0;background:transparent;color:var(--r-muted);display:flex;align-items:center;justify-content:center;padding:0}
+#authOverlay .r-hint{font-size:12.5px;color:var(--r-muted);line-height:1.6}
+#authOverlay .r-msg{min-height:22px;font-size:13.5px;font-weight:700;color:var(--r-link);line-height:1.5}
+#authOverlay .r-msg.err{color:var(--r-err)}
+#authOverlay .r-foot{padding:12px 24px calc(18px + env(safe-area-inset-bottom,0));display:flex;flex-direction:column;gap:10px}
+#authOverlay .r-chk{display:flex;align-items:center;gap:12px;min-height:44px;font-size:14.5px;color:var(--r-ink2);font-weight:500;cursor:pointer}
+#authOverlay .r-chk input{width:22px;height:22px;accent-color:var(--r-blue);flex:0 0 22px;margin:0}
+#authOverlay .r-blue-txt{color:var(--r-link);font-weight:700}
+#authOverlay .r-note{display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:16px;background:var(--r-note-bg);font-size:13.5px;line-height:1.7;color:var(--r-ink2)}
+#authOverlay .r-note svg{flex:0 0 22px;margin-top:2px}
+#authOverlay .r-acct{display:flex;align-items:center;gap:14px;padding:16px;border-radius:20px;border:2px solid var(--r-sky);background:var(--r-acct-bg)}
+#authOverlay .r-av{width:52px;height:52px;border-radius:50%;background:var(--r-navy);color:var(--r-sky);display:flex;align-items:center;justify-content:center;flex:0 0 52px}
+html.dark-mode #authOverlay .r-av{background:#12324e;color:#7dd3fc}
+#authOverlay .r-badge{width:84px;height:84px;margin:0 auto;border-radius:26px;background:var(--r-soft);display:flex;align-items:center;justify-content:center}
+#authOverlay .r-card{border-radius:20px;padding:14px 18px}
+#authOverlay .r-card h3{font-size:16px;font-weight:800;margin-bottom:4px;color:var(--r-ink)}
+#authOverlay .r-card.ok{background:var(--r-ok-bg);border:1.5px solid var(--r-ok-line)}
+#authOverlay .r-card.warn{background:var(--r-warn-bg);border:1.5px solid var(--r-warn-line)}
+#authOverlay .r-row{display:flex;align-items:center;gap:12px;min-height:34px;font-size:15px;color:var(--r-ink2)}
+#authOverlay .r-ic{width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;flex:0 0 26px}
+#authOverlay .r-target{display:flex;flex-direction:column;align-items:center;gap:2px;padding:14px 16px;border-radius:18px;background:var(--r-ok-bg);border:1.5px solid var(--r-ok-line);text-align:center}
+#authOverlay .r-target span:first-child{font-size:13px;color:var(--r-muted);font-weight:700}
+#authOverlay .r-target .r-target-num{direction:ltr;font-size:22px;font-weight:800;color:var(--r-ink);letter-spacing:.5px}
+#authOverlay .r-center{text-align:center}
+#authOverlay .r-inline-foot{padding:12px 24px calc(18px + env(safe-area-inset-bottom,0));text-align:center;font-size:14.5px;color:var(--r-ink2)}
+#authOverlay .r-inline-foot .r-link{display:inline-flex;width:auto;min-height:36px;vertical-align:middle;font-size:inherit}
+#authOverlay .r-otp-row{justify-content:space-between;flex-wrap:wrap;font-size:12.5px;color:var(--r-muted);min-height:0}
+#authOverlay .r-otp-row .r-link{width:auto;min-height:36px;font-size:13px}
+@media (max-width:359px){
+  #authOverlay .r-body{padding:18px 16px 0}
+  #authOverlay .r-foot{padding:10px 16px calc(16px + env(safe-area-inset-bottom,0))}
+  #authOverlay .r-body h2{font-size:24px}
+  #authOverlay .r-fc{width:92px;font-size:12px}
+}
+</style>
+<div id="authOverlay" class="overlay fullscreen hidden" role="dialog" aria-modal="true" aria-label="تسجيل الدخول">
+  <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden" aria-hidden="true" focusable="false">
+    <symbol id="r-ic-back" viewBox="0 0 24 24"><path d="M9 6l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="r-ic-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="12" cy="12" r="3" fill="none" stroke="currentColor" stroke-width="2"/></symbol>
+    <symbol id="r-ic-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="r-ic-check" viewBox="0 0 24 24"><path d="M5 12l5 5 9-10" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="r-ic-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" fill="none" stroke="currentColor" stroke-width="2"/><path d="M4 21c0-4 3.5-7 8-7s8 3 8 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></symbol>
+    <symbol id="r-ic-phone" viewBox="0 0 24 24"><rect x="7" y="2" width="10" height="20" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M11 18h2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="r-ic-car" viewBox="0 0 24 24"><path d="M4 15l2-6h12l2 6v4h-3v-2H7v2H4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="14" r="1" fill="currentColor"/><circle cx="16" cy="14" r="1" fill="currentColor"/></symbol>
+    <symbol id="r-ic-laptop" viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2 20h20" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="r-ic-food" viewBox="0 0 24 24"><path d="M7 3v8M5 3v5a2 2 0 0 0 4 0V3M7 11v10M17 3c-2 2-3 5-3 8h3v10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="r-ic-cart" viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h10L20 7H7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/><circle cx="9" cy="19" r="1.5" fill="currentColor"/><circle cx="17" cy="19" r="1.5" fill="currentColor"/></symbol>
+  </svg>
 
-  <div class="sheet" style="height:100%;max-height:100%;display:flex;flex-direction:column;padding:0;overflow:hidden;border-radius:0;background:var(--bg)">
-
-    <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;background:var(--card);border-bottom:1.5px solid var(--border);flex:0 0 auto">
-      <button type="button" onclick="closeOverlay()" style="background:none;border:none;font-size:24px;color:var(--text);cursor:pointer;padding:0 6px" title="رجوع">‹</button>
-      <h3 style="margin:0;font-size:16px;font-weight:900;color:var(--text)">تسجيل الدخول والتوثيق</h3>
-      <button type="button" onclick="closeOverlay()" class="universalCloseBtn" title="إغلاق">✕</button>
+  <!-- 1) الرئيسية -->
+  <section class="r-screen r-home active" id="r-home" aria-label="تسوق الآن">
+    <div class="r-hero">
+      <div class="r-ring"></div><div class="r-glow"></div>
+      <div class="r-brand">تسوق الآن</div>
+      <div class="r-logo"><svg width="60" height="60" style="color:#f6b232" aria-hidden="true"><use href="#r-ic-cart"/></svg></div>
+      <div class="r-fc w" style="right:22px;top:124px;transform:rotate(6deg)"><svg width="34" height="34" aria-hidden="true"><use href="#r-ic-phone"/></svg>موبايلات</div>
+      <div class="r-fc g2" style="left:22px;top:104px;transform:rotate(-7deg)"><svg width="34" height="34" aria-hidden="true"><use href="#r-ic-car"/></svg>سيارات</div>
+      <div class="r-fc g2" style="right:46px;top:236px;transform:rotate(-4deg)"><svg width="34" height="34" aria-hidden="true"><use href="#r-ic-laptop"/></svg>لابتوب</div>
+      <div class="r-fc a" style="left:44px;top:224px;transform:rotate(5deg)"><svg width="34" height="34" aria-hidden="true"><use href="#r-ic-food"/></svg>مطاعم</div>
     </div>
-
-    <div style="flex:1;overflow-y:auto;padding:20px 16px;background:var(--bg);width:100%;max-width:440px;margin:0 auto;box-sizing:border-box">
-
-      <div style="text-align:center;margin-bottom:18px">
-        <div style="display:inline-flex;align-items:center;justify-content:center;width:60px;height:60px;background:linear-gradient(135deg,#059669,#047857);border-radius:20px;font-size:28px;box-shadow:0 6px 16px rgba(5,150,105,0.25);margin-bottom:10px">🛍️</div>
-        <h2 style="margin:0 0 6px;font-size:22px;font-weight:900;color:var(--text)">تسوق الآن | ليبيا</h2>
-        <p style="font-size:13px;color:var(--muted);margin:0 0 10px;line-height:1.5">منصتك للتجارة الموثوقة والإعلانات والطلبات 🇱🇾</p>
-        <div style="display:inline-flex;align-items:center;gap:6px;background:var(--card);padding:4px 12px;border-radius:20px;font-size:11px;font-weight:800;color:var(--muted);border:1px solid var(--border)">
-          <span>🛡️</span>
-          <span>توثيق آمن عبر Google Firebase وواتساب</span>
-        </div>
-      </div>
-
-      <div style="display:flex;background:var(--card);padding:4px;border-radius:14px;gap:6px;margin-bottom:16px;border:1.5px solid var(--border)">
-        <button id="authTabWaBtn" type="button" onclick="switchAuthTab('wa')" style="flex:1;padding:10px 4px;border:1.5px solid #a7f3d0;border-radius:10px;font-size:13px;font-weight:900;cursor:pointer;background:#ecfdf5;color:#047857;display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.2s">
-          <span>💬</span>
-          <span>رقم الهاتف والواتساب</span>
-        </button>
-        <button id="authTabGoogleBtn" type="button" onclick="switchAuthTab('google')" style="flex:1;padding:10px 4px;border:1.5px solid transparent;border-radius:10px;font-size:13px;font-weight:700;cursor:pointer;background:transparent;color:var(--muted);display:flex;align-items:center;justify-content:center;gap:6px;transition:all 0.2s">
-          <span>🟢</span>
-          <span>حساب Google</span>
-        </button>
-      </div>
-
-      <!-- قسم الواتساب ورقم الهاتف -->
-      <div id="authWaSection" style="background:var(--card);border:1.5px solid var(--border);border-radius:18px;padding:18px 16px;box-shadow:0 3px 12px rgba(0,0,0,0.03);margin-bottom:16px">
-        <div id="authWaStepPhone">
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:6px">
-            <span style="font-size:20px">📲</span>
-            <h3 style="margin:0;font-size:15px;font-weight:900;color:var(--text)">الدخول برقم الهاتف وواتساب</h3>
-          </div>
-          <p style="font-size:12.5px;color:var(--muted);margin:0 0 14px;line-height:1.5">
-            اكتب رقم هاتفك الليبي لتصلك رسالة فورية عبر تطبيق واتساب تحتوي على كود التحقق.
-          </p>
-
-          <div style="margin-bottom:12px">
-            <label style="font-size:12.5px;font-weight:800;color:var(--text);display:block;margin-bottom:6px">📱 رقم الهاتف الليبي (المسجل به في واتساب)</label>
-            <div style="position:relative;display:flex;align-items:center">
-              <input id="authWaPhoneNumber" type="tel" placeholder="091XXXXXXX" maxlength="15" oninput="if(typeof formatPhoneInputLive==='function')formatPhoneInputLive(this)" style="width:100%;box-sizing:border-box;padding:12px 14px;padding-left:65px;border:1.5px solid var(--border);border-radius:12px;font-size:15px;direction:ltr;text-align:right;font-weight:800;background:var(--bg);font-family:inherit;color:var(--text)">
-              <span style="position:absolute;left:10px;font-size:12.5px;font-weight:800;color:var(--muted);direction:ltr;pointer-events:none">🇱🇾 +218</span>
-            </div>
-            <div style="font-size:11px;color:var(--muted);margin-top:4px">
-              💡 يقبل شفرات: <b>091 / 092 / 094 / 093</b>
-            </div>
-          </div>
-
-          <button id="authWaSendBtn" type="button" onclick="sendWhatsAppOtp()" style="width:100%;box-sizing:border-box;padding:13px;border-radius:12px;font-size:14.5px;font-weight:900;background:linear-gradient(135deg,#059669,#047857);color:#fff;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 3px 10px rgba(5,150,105,0.25)">
-            <span>💬</span> <span>إرسال كود التحقق عبر واتساب</span>
-          </button>
-
-          <div id="authWaPinDetectedBadge" class="hidden" style="margin-top:9px;background:#eff6ff;border:1.5px solid #93c5fd;border-radius:11px;padding:8px 11px;font-size:12px;font-weight:800;color:#1d4ed8;text-align:center">
-            ✅ هذا الرقم لديه رمز سري! يمكنك الدخول فوراً بالرمز بدون كود واتساب 👇
-          </div>
-
-          <button id="authWaPinShortcutBtn" type="button" onclick="openPhoneLoginPinStep()" style="width:100%;box-sizing:border-box;padding:12px;border-radius:12px;font-size:13.5px;font-weight:900;background:rgba(2,132,199,0.1);color:#0284c7;border:1.5px solid #0284c7;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;margin-top:9px">
-            <span>🔑</span> <span>الدخول السريع بالرمز السري (بدون كود واتساب)</span>
-          </button>
-
-          <div style="margin-top:14px;background:#f0fdf4;border:1px dashed #86efac;border-radius:12px;padding:9px 12px;display:flex;align-items:center;gap:8px">
-            <span style="font-size:20px">🛡️</span>
-            <div style="font-size:11.5px;color:#166534;font-weight:700;line-height:1.4">
-              <b>موثوق 100%:</b> يضمن ربط الحساب برقم واتساب ليبي حقيقي لحماية المشترين والتجار.
-            </div>
-          </div>
-        </div>
-
-        <div id="authWaStepOtp" class="hidden">
-          <div style="background:#ecfdf5;border:1px solid #a7f3d0;border-radius:14px;padding:12px;margin-bottom:12px;text-align:center">
-            <div style="font-size:24px;margin-bottom:4px">💬</div>
-            <div style="font-size:12.5px;color:#047857;font-weight:800">رقم الهاتف المراد توثيقه والدخول به:</div>
-            <div id="authWaTargetPhone" style="font-size:16px;font-weight:900;color:#065f46;direction:ltr;margin-top:2px">091XXXXXXX</div>
-          </div>
-
-          <a id="authWaOpenWaLink" href="#" target="_blank" onclick="if(typeof onWaBtnClick==='function')onWaBtnClick(event)" style="display:none;align-items:center;justify-content:center;gap:10px;background:#25D366;color:#ffffff;padding:14px 18px;border-radius:14px;font-size:15px;font-weight:900;text-decoration:none;box-shadow:0 4px 14px rgba(37,211,102,0.35);margin-bottom:12px;box-sizing:border-box;cursor:pointer">
-            <svg width="24" height="24" viewBox="0 0 24 24" fill="#ffffff" style="flex-shrink:0"><path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91C2.13 13.66 2.59 15.36 3.45 16.86L2.05 22L7.3 20.62C8.75 21.41 10.38 21.83 12.04 21.83C17.5 21.83 21.95 17.38 21.95 11.92C21.95 9.27 20.92 6.78 19.05 4.91C17.18 3.03 14.69 2 12.04 2M12.05 3.67C14.25 3.67 16.31 4.53 17.87 6.09C19.42 7.65 20.28 9.72 20.28 11.92C20.28 16.46 16.58 20.15 12.04 20.15C10.56 20.15 9.11 19.76 7.85 19L7.55 18.83L4.43 19.65L5.26 16.61L5.06 16.29C4.24 15 3.8 13.47 3.8 11.91C3.81 7.37 7.5 3.67 12.05 3.67M9.53 7.34C9.36 7.34 9.09 7.4 8.87 7.65C8.65 7.89 8.02 8.48 8.02 9.7C8.02 10.92 8.91 12.1 9.03 12.27C9.15 12.44 10.74 14.9 13.21 15.96C15.26 16.84 15.67 16.67 16.12 16.62C16.57 16.58 17.56 16.03 17.76 15.45C17.96 14.88 17.96 14.39 17.9 14.28C17.84 14.18 17.68 14.12 17.43 14C17.18 13.88 15.96 13.27 15.73 13.19C15.5 13.11 15.34 13.07 15.17 13.31C15 13.56 14.53 14.12 14.39 14.28C14.24 14.45 14.1 14.47 13.85 14.35C13.6 14.22 12.81 13.97 11.87 13.13C11.14 12.48 10.65 11.67 10.5 11.43C10.36 11.18 10.49 11.05 10.61 10.92C10.72 10.81 10.86 10.63 10.98 10.48C11.11 10.34 11.15 10.23 11.23 10.07C11.31 9.91 11.27 9.77 11.21 9.65C11.15 9.53 10.65 8.31 10.45 7.82C10.25 7.34 10.05 7.4 9.9 7.4C9.75 7.4 9.53 7.34 9.53 7.34Z"/></svg>
-            <span>🟢 فتح واتساب وإرسال كود التأكيد</span>
-          </a>
-
-          <div style="background:#f0fdf4;border:1.5px dashed #86efac;border-radius:12px;padding:12px;text-align:center;margin-bottom:12px">
-            <div style="font-size:13px;color:#166534;font-weight:900;margin-bottom:4px">📨 كود التحقق السري</div>
-            <div style="font-size:11.5px;color:#047857;line-height:1.5">
-              تم إرسال كود التحقق السري المكون من 4 أرقام إلى تطبيق واتساب المسجل برقم هاتفك. تفقد رسائلك وأدخل الكود في الخانة أدناه.
-            </div>
-          </div>
-
-          <div style="margin-bottom:12px">
-            <label style="font-size:12px;font-weight:800;color:var(--text);display:block;margin-bottom:6px;text-align:center">🔑 كود التحقق (4 أرقام)</label>
-            <input id="authWaOtpCode" type="text" inputmode="numeric" maxlength="4" placeholder="• • • •" oninput="if(typeof onWaOtpInput==='function')onWaOtpInput(this)" style="width:100%;box-sizing:border-box;padding:12px;border:2px solid #059669;border-radius:12px;font-size:24px;letter-spacing:10px;text-align:center;font-weight:900;background:var(--bg);color:var(--text);font-family:monospace">
-          </div>
-
-          <div id="authWaNameBox" class="hidden" style="margin-bottom:12px">
-            <label style="font-size:12px;font-weight:800;color:var(--text);display:block;margin-bottom:4px">👤 اسمك الكريم أو اسم متجرك</label>
-            <input id="authWaFullName" type="text" placeholder="اكتب اسمك لعرضه في ملفك الشخصي" style="width:100%;box-sizing:border-box;padding:11px 12px;border:1.5px solid var(--border);border-radius:10px;font-size:14px;background:var(--bg);color:var(--text);font-family:inherit">
-          </div>
-
-          <button id="authWaConfirmBtn" type="button" onclick="confirmWhatsAppOtp()" style="width:100%;box-sizing:border-box;padding:13px;border-radius:12px;font-size:14.5px;font-weight:900;background:linear-gradient(135deg,#059669,#047857);color:#fff;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 3px 10px rgba(5,150,105,0.25)">
-            <span>✅</span> <span>تأكيد الدخول وتوثيق الحساب</span>
-          </button>
-
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:12px">
-            <div id="authWaTimerBox" style="color:var(--muted)">إعادة المحاولة بعد: <b id="authWaTimerCount" style="color:var(--text)">45</b> ثانية</div>
-            <button id="authWaResendBtn" type="button" onclick="resendWhatsAppOtp()" class="hidden" style="background:none;border:none;color:#059669;font-weight:800;cursor:pointer;padding:4px 6px;font-size:12px">🔄 إعادة توليد الكود</button>
-            <button type="button" onclick="backToWaPhoneStep()" style="background:none;border:none;color:var(--muted);font-weight:700;cursor:pointer;padding:4px 6px;font-size:12px">✏️ تغيير الرقم</button>
-          </div>
-        </div>
-
-        <div id="authWaStepPin" class="hidden">
-          <div style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:14px;padding:12px;margin-bottom:12px;text-align:center">
-            <div style="font-size:24px;margin-bottom:4px">🔑</div>
-            <div style="font-size:12.5px;color:#1d4ed8;font-weight:800">الدخول السريع برمز الحساب السري:</div>
-            <div id="authWaPinTargetPhone" style="font-size:16px;font-weight:900;color:#1e3a8a;direction:ltr;margin-top:2px">091XXXXXXX</div>
-          </div>
-
-          <div style="margin-bottom:12px">
-            <label style="font-size:12px;font-weight:800;color:var(--text);display:block;margin-bottom:6px;text-align:center">🔒 أدخل الرمز السري للدخول (6 أرقام)</label>
-            <input id="authWaLoginPinInput" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6);if(this.value.length===6&&typeof submitPhoneLoginPin==='function')submitPhoneLoginPin();" style="width:100%;box-sizing:border-box;padding:12px;border:2px solid #0284c7;border-radius:12px;font-size:24px;letter-spacing:10px;text-align:center;font-weight:900;background:var(--bg);color:var(--text);font-family:monospace">
-          </div>
-
-          <button id="authWaPinConfirmBtn" type="button" onclick="submitPhoneLoginPin()" style="width:100%;box-sizing:border-box;padding:13px;border-radius:12px;font-size:14.5px;font-weight:900;background:linear-gradient(135deg,#0284c7,#0369a1);color:#fff;border:none;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:8px;box-shadow:0 3px 10px rgba(2,132,199,0.25)">
-            <span>⚡</span> <span>دخول فوري بالرمز السري</span>
-          </button>
-
-          <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;font-size:12px">
-            <button type="button" onclick="switchFromPinToOtp()" style="background:none;border:none;color:#059669;font-weight:800;cursor:pointer;padding:4px 6px;font-size:12px">📲 نسيت الرمز؟ دخول بكود واتساب</button>
-            <button type="button" onclick="backToWaPhoneStep()" style="background:none;border:none;color:var(--muted);font-weight:700;cursor:pointer;padding:4px 6px;font-size:12px">✏️ تغيير الرقم</button>
-          </div>
-        </div>
-      </div>
-
-      <!-- قسم Google -->
-      <div id="authGoogleSection" class="hidden" style="background:var(--card);border:1.5px solid var(--border);border-radius:18px;padding:20px 16px;box-shadow:0 3px 12px rgba(0,0,0,0.03);margin-bottom:16px;text-align:center">
-        <div style="font-size:14px;font-weight:800;color:var(--text);margin-bottom:6px">الدخول السريع بضغطة زر</div>
-        <p style="font-size:12.5px;color:var(--muted);margin:0 0 16px;line-height:1.5">سجّل دخولك فوراً باستخدام حساب Google الرسمي بأمان فائق.</p>
-        <button class="authOption" onclick="loginWithGoogle()" style="width:100%;box-sizing:border-box;display:flex;align-items:center;justify-content:center;gap:12px;padding:13px 20px;border-radius:12px;border:1.5px solid var(--border);box-shadow:0 2px 8px rgba(0,0,0,0.05);font-size:14.5px;font-weight:800;cursor:pointer">
-          <svg width="20" height="20" viewBox="0 0 24 24" style="flex-shrink:0"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"/><path fill="#FBBC05" d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.06H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.94l2.85-2.22.81-.63z"/><path fill="#EA4335" d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"/></svg>
-          <span>تسجيل الدخول بواسطة Google</span>
-        </button>
-      </div>
-
-      <div style="text-align:center;margin-top:10px">
-        <button class="btnGhost" style="background:transparent;color:var(--muted);font-weight:700;font-size:13.5px;border:none;cursor:pointer;padding:8px 16px" onclick="closeOverlay()">تصفح كزائر ‹</button>
-      </div>
-
+    <div class="r-sheet">
+      <h1>سوقك المفتوح لكل شيء</h1>
+      <p>بيع، اشترِ، وتسوّق بأمان مع محفظتك ومكافآتك</p>
+      <button type="button" class="r-btn amber" data-r-go="login">تسجيل الدخول</button>
+      <button type="button" class="r-btn" data-r-go="google"><span class="r-g">G</span><span>المتابعة بحساب جوجل</span></button>
+      <button type="button" class="r-btn soft" data-r-go="signup">إنشاء حساب جديد</button>
+      <button type="button" class="r-link" data-r-go="guest">تصفح كزائر</button>
     </div>
+  </section>
 
-  </div>
+  <!-- 2) تسجيل الدخول: هاتف + رمز سري -->
+  <section class="r-screen" id="r-login" aria-label="تسجيل الدخول">
+    <div class="r-top">
+      <button type="button" class="r-back" data-r-go="home" aria-label="رجوع"><svg width="22" height="22" aria-hidden="true"><use href="#r-ic-back"/></svg></button>
+    </div>
+    <div class="r-body">
+      <h2>تسجيل الدخول</h2>
+      <p class="r-sub">أدخل رقم هاتفك ورمزك السري للمتابعة.</p>
+      <div class="r-fld">
+        <label for="authWaPhoneNumber">رقم الهاتف</label>
+        <div class="r-phone">
+          <div class="r-cc">+218</div>
+          <input class="r-in ltr" id="authWaPhoneNumber" type="tel" inputmode="tel" autocomplete="tel" maxlength="15" placeholder="9X XXX XXXX">
+        </div>
+      </div>
+      <div class="r-fld">
+        <label for="authWaLoginPinInput">الرمز السري</label>
+        <div class="r-pw">
+          <input class="r-in ltr" id="authWaLoginPinInput" type="password" maxlength="64" autocomplete="current-password" autocapitalize="off" spellcheck="false" placeholder="8 خانات فأكثر">
+          <button class="r-eye" type="button" data-r-eye="authWaLoginPinInput" aria-label="إظهار أو إخفاء الرمز"><svg width="22" height="22" aria-hidden="true"><use href="#r-ic-eye"/></svg></button>
+        </div>
+        <span class="r-hint">8 خانات فأكثر — حروف أو أرقام أو الاثنين مع بعض. إذا نسيته ندخّلك بكود واتساب وتقدر تعيّن واحد جديد.</span>
+      </div>
+      <div class="r-msg" id="rLoginMsg" role="status" aria-live="polite"></div>
+      <button type="button" class="r-btn amber" id="rLoginBtn" disabled>تسجيل الدخول</button>
+      <button type="button" class="r-link" id="rForgotPinBtn">نسيت الرمز السري؟</button>
+    </div>
+    <div class="r-foot"><p class="r-hint r-center">الرمز السري خاص بك — لا تشاركه مع أي شخص.</p></div>
+  </section>
 
+  <!-- 3) كود التحقق عبر واتساب -->
+  <section class="r-screen" id="r-otp" aria-label="كود التحقق">
+    <div class="r-top">
+      <button type="button" class="r-back" id="rOtpBackBtn" aria-label="رجوع"><svg width="22" height="22" aria-hidden="true"><use href="#r-ic-back"/></svg></button>
+      <div class="r-steps">الخطوة 2 من 2 <span><i class="on"></i><i class="on"></i></span></div>
+    </div>
+    <div class="r-body">
+      <h2>كود التحقق</h2>
+      <p class="r-sub">أرسلنا كود من 4 أرقام عبر واتساب إلى الرقم:</p>
+      <div class="r-target"><span>رقم الهاتف</span><span class="r-target-num" id="rOtpTargetPhone">09X XXX XXXX</span></div>
+      <div class="r-note"><svg width="22" height="22" style="color:#0369a1" aria-hidden="true"><use href="#r-ic-lock"/></svg><span>افتح واتساب على نفس الرقم، وبتلاقي رسالة من <b>تسوق الآن</b> فيها الكود. اكتبه في الخانة تحت.</span></div>
+      <div class="r-fld">
+        <label class="r-center" for="authWaOtpCode">كود التحقق (4 أرقام)</label>
+        <input class="r-in r-otp" id="authWaOtpCode" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="4" placeholder="• • • •">
+      </div>
+      <button type="button" class="r-btn amber" id="authWaConfirmBtn">تأكيد الدخول</button>
+      <div class="r-row r-otp-row">
+        <span id="rOtpTimerBox">إعادة الإرسال بعد <b id="rOtpTimerCount">45</b> ثانية</span>
+        <button type="button" class="r-link hidden" id="rOtpResendBtn">إعادة إرسال الكود</button>
+        <button type="button" class="r-link muted" id="rOtpChangePhoneBtn">تغيير الرقم</button>
+      </div>
+    </div>
+    <div class="r-foot"><p class="r-hint r-center">الكود صالح لمدة 10 دقائق. لا تشاركه مع أي شخص.</p></div>
+  </section>
+
+  <!-- 4) جوجل -->
+  <section class="r-screen" id="r-google" aria-label="المتابعة بحساب جوجل">
+    <div class="r-top">
+      <button type="button" class="r-back" data-r-go="home" aria-label="رجوع"><svg width="22" height="22" aria-hidden="true"><use href="#r-ic-back"/></svg></button>
+    </div>
+    <div class="r-body">
+      <div class="r-center" style="margin-top:6px">
+        <div class="r-badge"><span class="r-g big">G</span></div>
+        <h2 style="margin-top:16px">المتابعة بحساب جوجل</h2>
+        <p class="r-sub" style="margin-top:6px">اختر الحساب الذي سجّلت به من قبل لتدخل مباشرة.</p>
+      </div>
+      <div class="r-acct">
+        <div class="r-av"><svg width="26" height="26" aria-hidden="true"><use href="#r-ic-user"/></svg></div>
+        <div style="flex:1;min-width:0">
+          <div style="font-weight:800;font-size:16px">حساب Google</div>
+          <div style="font-size:14px;color:var(--r-muted)">اضغط للمتابعة واختيار حسابك من نافذة Google</div>
+        </div>
+      </div>
+      <button type="button" class="r-btn amber" id="rGoogleContinueBtn">المتابعة بهذا الحساب</button>
+      <button type="button" class="r-btn" id="rGoogleOtherBtn">استخدام حساب جوجل آخر</button>
+      <div class="r-note"><svg width="22" height="22" style="color:#0369a1" aria-hidden="true"><use href="#r-ic-lock"/></svg><span>نستلم بيانات حسابك الأساسية فقط، ولا نحصل على كلمة مرور جوجل أبداً.</span></div>
+    </div>
+    <div class="r-inline-foot">لا تريد جوجل؟ <button type="button" class="r-link" data-r-go="login">ادخل برقم الهاتف</button></div>
+  </section>
+
+  <!-- 5) حساب جديد -->
+  <section class="r-screen" id="r-signup" aria-label="إنشاء حساب جديد">
+    <div class="r-top">
+      <button type="button" class="r-back" data-r-go="home" aria-label="رجوع"><svg width="22" height="22" aria-hidden="true"><use href="#r-ic-back"/></svg></button>
+      <div class="r-steps">الخطوة 1 من 2 <span><i class="on"></i><i></i></span></div>
+    </div>
+    <div class="r-body">
+      <h2>إنشاء حساب جديد</h2>
+      <p class="r-sub">خطوتان سريعتان وتبدأ في السوق.</p>
+      <div class="r-fld"><label for="authWaFullName">الاسم الكامل</label><input class="r-in" id="authWaFullName" type="text" autocomplete="name" maxlength="40" placeholder="كما تحب أن يظهر اسمك"></div>
+      <div class="r-fld">
+        <label for="rSignupPhone">رقم الهاتف</label>
+        <div class="r-phone"><div class="r-cc">+218</div><input class="r-in ltr" id="rSignupPhone" type="tel" inputmode="tel" autocomplete="tel" maxlength="15" placeholder="9X XXX XXXX"></div>
+        <span class="r-hint">رقم ليبي مسجل في واتساب — عليه بنرسل كود التحقق.</span>
+      </div>
+      <div class="r-fld">
+        <label for="rSignupSecret">الرمز السري</label>
+        <div class="r-pw">
+          <input class="r-in ltr" id="rSignupSecret" type="password" maxlength="64" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="8 خانات فأكثر">
+          <button class="r-eye" type="button" data-r-eye="rSignupSecret" aria-label="إظهار أو إخفاء الرمز"><svg width="22" height="22" aria-hidden="true"><use href="#r-ic-eye"/></svg></button>
+        </div>
+        <span class="r-hint">8 خانات فأكثر — حروف أو أرقام أو الاثنين مع بعض (مثال: ahmed2026 أو 12345678). بتدخل بيه المرة الجاية بدون كود واتساب.</span>
+      </div>
+      <div class="r-note"><svg width="22" height="22" style="color:#0369a1" aria-hidden="true"><use href="#r-ic-phone"/></svg><span>الخطوة الأولى: بياناتك ورمزك السري. الخطوة الثانية: كود واتساب (4 أرقام) وحسابك يصير جاهز.</span></div>
+    </div>
+    <div class="r-foot">
+      <label class="r-chk" for="s-terms"><input type="checkbox" id="s-terms"><span>أوافق على <span class="r-blue-txt">الشروط</span> و<span class="r-blue-txt">سياسة الخصوصية</span></span></label>
+      <div class="r-msg" id="rSignupMsg" role="status" aria-live="polite"></div>
+      <button type="button" class="r-btn amber" id="rSignupBtn">إرسال كود التحقق عبر واتساب</button>
+      <div class="r-center" style="font-size:14.5px;color:var(--r-ink2)">لديك حساب؟ <button type="button" class="r-link" data-r-go="login" style="display:inline-flex;width:auto;min-height:36px;vertical-align:middle;font-size:inherit">تسجيل الدخول</button></div>
+    </div>
+  </section>
+
+  <!-- 6) زائر -->
+  <section class="r-screen" id="r-guest" aria-label="تصفح كزائر">
+    <div class="r-top">
+      <button type="button" class="r-back" data-r-go="home" aria-label="رجوع"><svg width="22" height="22" aria-hidden="true"><use href="#r-ic-back"/></svg></button>
+    </div>
+    <div class="r-body">
+      <div class="r-center" style="margin-top:2px">
+        <div class="r-badge"><svg width="42" height="42" style="color:#0369a1" aria-hidden="true"><use href="#r-ic-eye"/></svg></div>
+        <h2 style="margin-top:14px">تصفح كزائر</h2>
+        <p class="r-sub" style="margin-top:6px">ادخل بدون حساب وتجوّل في السوق، وسجّل متى ما أردت.</p>
+      </div>
+      <div class="r-card ok">
+        <h3>يمكنك كزائر</h3>
+        <div class="r-row"><span class="r-ic" style="background:#0369a1;color:#fff"><svg width="15" height="15" aria-hidden="true"><use href="#r-ic-check"/></svg></span>تصفح المنتجات والإعلانات في كل الأقسام</div>
+        <div class="r-row"><span class="r-ic" style="background:#0369a1;color:#fff"><svg width="15" height="15" aria-hidden="true"><use href="#r-ic-check"/></svg></span>البحث والتنقل بين الأقسام</div>
+      </div>
+      <div class="r-card warn">
+        <h3>يحتاج حساباً</h3>
+        <div class="r-row"><span class="r-ic" style="background:#fdeccd;color:#8a3b07"><svg width="14" height="14" aria-hidden="true"><use href="#r-ic-lock"/></svg></span>الشراء والدفع ونشر إعلاناتك</div>
+        <div class="r-row"><span class="r-ic" style="background:#fdeccd;color:#8a3b07"><svg width="14" height="14" aria-hidden="true"><use href="#r-ic-lock"/></svg></span>المحفظة وشحن الرصيد</div>
+        <div class="r-row"><span class="r-ic" style="background:#fdeccd;color:#8a3b07"><svg width="14" height="14" aria-hidden="true"><use href="#r-ic-lock"/></svg></span>المحادثات والإشعارات</div>
+        <div class="r-row"><span class="r-ic" style="background:#fdeccd;color:#8a3b07"><svg width="14" height="14" aria-hidden="true"><use href="#r-ic-lock"/></svg></span>النقاط والمكافآت</div>
+      </div>
+    </div>
+    <div class="r-foot">
+      <button type="button" class="r-btn amber" id="rGuestContinueBtn">متابعة كزائر</button>
+      <button type="button" class="r-btn soft" data-r-go="signup">إنشاء حساب</button>
+      <button type="button" class="r-link" data-r-go="login">لدي حساب بالفعل</button>
+    </div>
+  </section>
 </div>
 
 <!-- ============================================ -->
@@ -3492,7 +3633,7 @@ window.openInbox = window.openInbox || function() {
           <div style="flex:1">
             <div id="editProfileLoginPinTitle" style="font-size:14px;font-weight:900;color:var(--text)">جاري التحقق من حالة الرمز...</div>
             <div id="editProfileLoginPinStatus" style="font-size:11.5px;color:var(--muted);margin-top:3px;line-height:1.45">
-              أضف رمزاً سرياً (6 أرقام) لتسجيل الدخول مستقبلاً برقم هاتفك فوراً بدون كود واتساب.
+              أضف رمزاً سرياً (8 خانات فأكثر — حروف أو أرقام) لتسجيل الدخول مستقبلاً برقم هاتفك والرمز السري بدون كود واتساب.
             </div>
           </div>
           <span id="editProfileLoginPinIcon" style="font-size:24px;flex-shrink:0">🔑</span>
@@ -4142,7 +4283,7 @@ window.openInbox = window.openInbox || function() {
 })();
 </script>
 
-<script type="module" src="app.js?v=314"></script>
+<script type="module" src="app.js?v=317"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
@@ -4793,29 +4934,78 @@ window.openInbox = window.openInbox || function() {
 <input type="file" id="directProfileCoverInput" accept="image/*" style="position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none" onchange="handleDirectProfileCoverUpload(event)">
 
 <!-- 🔒 نافذة إغلاق حساب المطعم -->
-<div id="loginPinModalOverlay" class="overlay hidden" style="z-index:12010;align-items:center" onclick="if(event.target===this)closeLoginPinModal()">
-  <div class="sheet" style="max-width:410px;border-radius:20px;padding:22px 18px;box-shadow:0 16px 40px rgba(0,0,0,0.3)">
-    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:10px">
-      <div style="display:flex;align-items:center;gap:8px">
-        <span style="font-size:22px">🔑</span>
-        <h3 style="margin:0;font-size:16px;font-weight:900">رمز الدخول السريع بالهاتف</h3>
+<style id="loginSecretModalStyle">
+#loginPinModalOverlay{align-items:center;padding:16px;background:rgba(7,20,38,.58);z-index:12010}
+#loginPinModalOverlay .lp-card{position:relative;width:100%;max-width:420px;border-radius:28px;overflow:hidden;padding:0;background:var(--card,#fff);color:var(--text,#0b2a43);box-shadow:0 26px 60px rgba(4,16,32,.42);animation:lpIn .28s cubic-bezier(.2,.9,.3,1)}
+@keyframes lpIn{from{opacity:0;transform:translateY(14px) scale(.97)}to{opacity:1;transform:none}}
+#loginPinModalOverlay .lp-hero{position:relative;padding:20px 20px 18px;background:linear-gradient(140deg,#0b2a43 0%,#123c63 55%,#1a5a8f 100%);color:#fff;overflow:hidden}
+#loginPinModalOverlay .lp-hero::after{content:"";position:absolute;inset-inline-end:-52px;top:-64px;width:180px;height:180px;border-radius:50%;background:radial-gradient(circle at 38% 38%,rgba(245,200,90,.55),rgba(245,200,90,0) 70%);pointer-events:none}
+#loginPinModalOverlay .lp-top{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
+#loginPinModalOverlay .lp-badge{width:52px;height:52px;border-radius:17px;background:linear-gradient(160deg,#ffd66b,#f2a92b);color:#0b2a43;display:flex;align-items:center;justify-content:center;box-shadow:0 10px 22px rgba(242,169,43,.4);flex-shrink:0}
+#loginPinModalOverlay .lp-close{width:38px;height:38px;border-radius:12px;border:0;background:rgba(255,255,255,.12);color:#fff;font-size:15px;line-height:1;display:flex;align-items:center;justify-content:center;cursor:pointer;transition:background .15s}
+#loginPinModalOverlay .lp-close:hover{background:rgba(255,255,255,.24)}
+#loginPinModalOverlay .lp-hero h3{position:relative;margin:14px 0 5px;font-size:21px;font-weight:900;letter-spacing:-.2px;color:#fff;line-height:1.3}
+#loginPinModalOverlay .lp-hero p{position:relative;margin:0;font-size:13px;line-height:1.7;color:#cfe2f5}
+#loginPinModalOverlay .lp-hero p b{color:#ffd66b}
+#loginPinModalOverlay .lp-body{padding:18px 20px 16px;display:flex;flex-direction:column;gap:14px}
+#loginPinModalOverlay .lp-field{display:flex;flex-direction:column;gap:7px}
+#loginPinModalOverlay .lp-field label{font-size:13px;font-weight:800;color:var(--text,#0b2a43);opacity:.9}
+#loginPinModalOverlay .lp-wrap{position:relative;display:flex;align-items:center;background:var(--bg,#f3f7fb);border:1.5px solid var(--border,#cfdde8);border-radius:16px;transition:border-color .15s,box-shadow .15s}
+#loginPinModalOverlay .lp-wrap:focus-within{border-color:#2f7fd1;box-shadow:0 0 0 4px rgba(47,127,209,.16)}
+#loginPinModalOverlay .lp-wrap input{flex:1;min-width:0;height:52px;border:0;outline:0;background:transparent;color:var(--text,#0b2a43);font-family:inherit;font-size:16px;font-weight:700;letter-spacing:.4px;padding:0 16px;direction:ltr;text-align:left}
+#loginPinModalOverlay .lp-wrap input::placeholder{color:var(--muted,#7a8fa3);font-weight:500;letter-spacing:0;opacity:.75}
+#loginPinModalOverlay .lp-eye{width:44px;height:44px;margin-inline-end:4px;border:0;background:transparent;color:var(--muted,#5a7186);display:flex;align-items:center;justify-content:center;cursor:pointer;border-radius:12px;flex-shrink:0;transition:background .15s,color .15s}
+#loginPinModalOverlay .lp-eye:hover,#loginPinModalOverlay .lp-eye.on{background:rgba(47,127,209,.1);color:#2f7fd1}
+#loginPinModalOverlay .lp-rules{list-style:none;margin:0;padding:12px 14px;border-radius:16px;background:var(--bg,#f3f7fb);border:1px dashed var(--border,#cfdde8);display:flex;flex-direction:column;gap:9px}
+#loginPinModalOverlay .lp-rules li{display:flex;align-items:center;gap:10px;font-size:13px;color:var(--muted,#5a7186);line-height:1.45;transition:color .18s}
+#loginPinModalOverlay .lp-dot{width:20px;height:20px;border-radius:50%;flex-shrink:0;display:flex;align-items:center;justify-content:center;border:1.5px solid var(--border,#cfdde8);background:var(--card,#fff);color:transparent;font-size:11px;font-weight:900;transition:background .18s,border-color .18s,color .18s}
+#loginPinModalOverlay .lp-rules li.ok{color:#0f8a5f;font-weight:700}
+#loginPinModalOverlay .lp-rules li.ok .lp-dot{background:#12a36b;border-color:#12a36b;color:#fff}
+#loginPinModalOverlay .lp-actions{display:flex;flex-direction:column;gap:6px;margin-top:2px}
+#loginPinModalOverlay .lp-save{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;min-height:52px;border:0;border-radius:16px;background:linear-gradient(135deg,#ffcf5c,#f2a51f);color:#3a2500;font-family:inherit;font-weight:900;font-size:16px;cursor:pointer;box-shadow:0 12px 24px rgba(242,165,31,.32);transition:transform .12s,box-shadow .15s,filter .15s}
+#loginPinModalOverlay .lp-save:hover{transform:translateY(-1px);box-shadow:0 16px 28px rgba(242,165,31,.38)}
+#loginPinModalOverlay .lp-save:active{transform:translateY(0) scale(.99)}
+#loginPinModalOverlay .lp-save:disabled{filter:grayscale(.35) opacity(.65);cursor:not-allowed;transform:none;box-shadow:none}
+#loginPinModalOverlay .lp-later{width:100%;min-height:42px;border:0;border-radius:14px;background:transparent;color:var(--muted,#5a7186);font-family:inherit;font-weight:700;font-size:14px;cursor:pointer;transition:background .15s,color .15s}
+#loginPinModalOverlay .lp-later:hover{background:var(--bg,#f3f7fb);color:var(--text,#0b2a43)}
+#loginPinModalOverlay .lp-save:focus-visible,#loginPinModalOverlay .lp-later:focus-visible,#loginPinModalOverlay .lp-close:focus-visible,#loginPinModalOverlay .lp-eye:focus-visible{outline:3px solid rgba(47,127,209,.5);outline-offset:2px}
+@media (max-height:660px){#loginPinModalOverlay{align-items:flex-start;overflow-y:auto}}
+@media (prefers-reduced-motion:reduce){#loginPinModalOverlay .lp-card{animation:none}#loginPinModalOverlay *{transition:none!important}}
+</style>
+<div id="loginPinModalOverlay" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="loginPinModalTitle" onclick="if(event.target===this)closeLoginPinModal()">
+  <div class="lp-card">
+    <div class="lp-hero">
+      <div class="lp-top">
+        <span class="lp-badge" aria-hidden="true"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="7.5" cy="15.5" r="4.5"/><path d="M10.8 12.2 20 3"/><path d="m17 6 2.5 2.5"/><path d="m14.5 8.5 2.5 2.5"/></svg></span>
+        <button type="button" class="lp-close" onclick="closeLoginPinModal()" aria-label="إغلاق"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
       </div>
-      <button type="button" class="universalCloseBtn" onclick="closeLoginPinModal()" title="إغلاق">✕</button>
+      <h3 id="loginPinModalTitle">الرمز السري</h3>
+      <p id="loginPinModalDesc">اختر رمزاً سرياً من <b>8 خانات فأكثر</b> — حروف أو أرقام أو الاثنين مع بعض — لتسجيل الدخول برقم هاتفك بدون كود واتساب. <b>هذا الرمز منفصل عن الرمز السري للمحفظة.</b></p>
     </div>
-    <p id="loginPinModalDesc" style="margin:0 0 12px;font-size:12.5px;color:var(--muted);line-height:1.55">
-      عيّن رمزاً سرياً من 6 أرقام لتسجيل الدخول مستقبلاً برقم هاتفك فوراً بدون انتظار كود واتساب. <b>هذا الرمز منفصل تماماً عن الرمز السري للمحفظة.</b>
-    </p>
-    <div style="margin-bottom:10px">
-      <label style="font-size:12px;font-weight:800;display:block;margin-bottom:5px">الرمز السري للدخول (6 أرقام)</label>
-      <input type="password" id="loginPinInput1" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)" style="width:100%;box-sizing:border-box;height:46px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:22px;font-weight:900;text-align:center;letter-spacing:8px">
-    </div>
-    <div style="margin-bottom:14px">
-      <label style="font-size:12px;font-weight:800;display:block;margin-bottom:5px">تأكيد الرمز السري</label>
-      <input type="password" id="loginPinInput2" inputmode="numeric" pattern="[0-9]*" maxlength="6" placeholder="••••••" oninput="this.value=this.value.replace(/\D/g,'').slice(0,6)" style="width:100%;box-sizing:border-box;height:46px;padding:8px 12px;border-radius:12px;border:1.5px solid var(--border);background:var(--bg);color:var(--text);font-size:22px;font-weight:900;text-align:center;letter-spacing:8px">
-    </div>
-    <div style="display:flex;gap:8px">
-      <button type="button" id="btnSaveLoginPin" onclick="submitSetupLoginPin()" class="btnMain" style="flex:1;background:#059669;color:#fff;font-weight:900;padding:11px;font-size:14px">💾 حفظ رمز الدخول</button>
-      <button type="button" onclick="closeLoginPinModal()" class="btnGhost" style="padding:11px 14px;font-size:13px">لاحقاً</button>
+    <div class="lp-body">
+      <div class="lp-field">
+        <label for="loginPinInput1">الرمز السري الجديد</label>
+        <div class="lp-wrap">
+          <input type="password" id="loginPinInput1" maxlength="64" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="8 خانات فأكثر">
+          <button type="button" class="lp-eye" data-lp-eye="loginPinInput1" aria-label="إظهار أو إخفاء الرمز" aria-pressed="false"><svg width="21" height="21" aria-hidden="true"><use href="#r-ic-eye"/></svg></button>
+        </div>
+      </div>
+      <div class="lp-field">
+        <label for="loginPinInput2">تأكيد الرمز السري</label>
+        <div class="lp-wrap">
+          <input type="password" id="loginPinInput2" maxlength="64" autocomplete="new-password" autocapitalize="off" spellcheck="false" placeholder="أعد كتابة الرمز">
+          <button type="button" class="lp-eye" data-lp-eye="loginPinInput2" aria-label="إظهار أو إخفاء التأكيد" aria-pressed="false"><svg width="21" height="21" aria-hidden="true"><use href="#r-ic-eye"/></svg></button>
+        </div>
+      </div>
+      <ul class="lp-rules" aria-live="polite">
+        <li id="lpRuleLen"><span class="lp-dot">✓</span><span>8 خانات فأكثر</span></li>
+        <li id="lpRuleChars"><span class="lp-dot">✓</span><span>حروف أو أرقام أو الاثنين مع بعض — بدون فراغات</span></li>
+        <li id="lpRuleMatch"><span class="lp-dot">✓</span><span>الرمزان متطابقان</span></li>
+      </ul>
+      <div class="lp-actions">
+        <button type="button" id="btnSaveLoginPin" onclick="submitSetupLoginPin()" class="lp-save">حفظ الرمز السري</button>
+        <button type="button" class="lp-later" onclick="closeLoginPinModal()">لاحقاً</button>
+      </div>
     </div>
   </div>
 </div>
