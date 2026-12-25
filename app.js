@@ -25,11 +25,12 @@ import {
   GoogleAuthProvider,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
+  updatePassword,
   objectToDb,
   objectFromDb,
   ai,
   getGenerativeModel
-} from "./supabase-adapter.js?v=13";
+} from "./supabase-adapter.js?v=14";
 
 var _chatPushUnsub = null;
 var deleteCountdownTimer = null;
@@ -21484,6 +21485,345 @@ window._authActiveTab = 'wa';
   }
 })();
 
+/* =====================================================================
+   🆕 واجهة الدخول الجديدة (الرئيسية / الهاتف والرمز السري / كود واتساب / جوجل / حساب جديد / زائر)
+   مربوطة بنفس دوال الدخول الأصلية: Google + كود واتساب + الرمز السري + إنشاء الحساب
+   ===================================================================== */
+(function initTasawuqAuthUi(){
+  const ov = document.getElementById("authOverlay");
+  if(!ov) return;
+  const byId = (id) => document.getElementById(id);
+  const SCREENS = ["home","login","otp","google","signup","guest"];
+  let current = "home";
+  let busyLogin = false;
+  let busyOtpSend = false;
+
+  function go(name){
+    if(!SCREENS.includes(name)) name = "home";
+    current = name;
+    ov.querySelectorAll(".r-screen").forEach(sc => sc.classList.toggle("active", sc.id === "r-" + name));
+    try { ov.scrollTop = 0; } catch(e){}
+    if(name === "otp"){ setTimeout(() => { try { byId("authWaOtpCode")?.focus({ preventScroll: true }); } catch(e){} }, 150); }
+  }
+  window.tasawuqAuthGo = go;
+
+  function setMsg(el, text, isErr){
+    if(!el) return;
+    el.className = "r-msg" + (isErr ? " err" : "");
+    el.textContent = text || "";
+  }
+
+  function stopCountdown(){
+    if(window._waResendTimer){ clearInterval(window._waResendTimer); window._waResendTimer = null; }
+  }
+
+  function startCountdown(){
+    stopCountdown();
+    let seconds = 45;
+    const box = byId("rOtpTimerBox"), count = byId("rOtpTimerCount"), resend = byId("rOtpResendBtn");
+    if(box) box.classList.remove("hidden");
+    if(resend){ resend.classList.add("hidden"); resend.disabled = false; }
+    if(count) count.textContent = String(seconds);
+    window._waResendTimer = setInterval(() => {
+      seconds -= 1;
+      if(count) count.textContent = String(Math.max(0, seconds));
+      if(seconds <= 0){
+        stopCountdown();
+        if(box) box.classList.add("hidden");
+        if(resend) resend.classList.remove("hidden");
+      }
+    }, 1000);
+  }
+
+  const loginPhone = byId("authWaPhoneNumber");
+  const loginPin = byId("authWaLoginPinInput");
+  const loginBtn = byId("rLoginBtn");
+  const loginMsg = byId("rLoginMsg");
+  const forgotBtn = byId("rForgotPinBtn");
+  const signupName = byId("authWaFullName");
+  const signupPhone = byId("rSignupPhone");
+  const signupSecret = byId("rSignupSecret");
+  const signupTerms = byId("s-terms");
+  const signupBtn = byId("rSignupBtn");
+  const signupMsg = byId("rSignupMsg");
+  const otpInput = byId("authWaOtpCode");
+  const confirmBtn = byId("authWaConfirmBtn");
+  const resendBtn = byId("rOtpResendBtn");
+  const otpTarget = byId("rOtpTargetPhone");
+
+  function refreshLoginBtn(){
+    if(!loginBtn) return;
+    const digits = String(loginPhone?.value || "").replace(/\D/g, "");
+    const pinOk = _isStrongSecret(loginPin?.value || "");
+    loginBtn.disabled = busyLogin || !(digits.length >= 9 && pinOk);
+  }
+
+  function setBusy(btn, busy, busyText){
+    if(!btn) return;
+    if(busy){
+      btn.dataset.oldText = btn.textContent;
+      btn.disabled = true;
+      if(busyText) btn.textContent = busyText;
+    } else {
+      btn.disabled = false;
+      if(busyText && btn.dataset.oldText) btn.textContent = btn.dataset.oldText;
+    }
+  }
+
+  // ---------- إرسال كود واتساب (من "نسيت الرمز السري؟" أو من شاشة حساب جديد) ----------
+  async function sendOtp(origin, triggerBtn){
+    if(busyOtpSend) return false;
+    const msgEl = origin === "signup" ? signupMsg : loginMsg;
+    const srcPhone = origin === "signup" ? signupPhone : loginPhone;
+
+    if(origin === "signup"){
+      if(!String(signupName?.value || "").trim()){ setMsg(msgEl, "اكتب اسمك الكامل أولاً.", true); signupName?.focus(); return false; }
+      if(!_isStrongSecret(signupSecret?.value || "")){
+        setMsg(msgEl, "الرمز السري لازم 8 خانات فأكثر — حروف أو أرقام أو الاثنين مع بعض (بدون فراغات).", true);
+        signupSecret?.focus();
+        return false;
+      }
+      if(!signupTerms?.checked){ setMsg(msgEl, "يلزم الموافقة على الشروط وسياسة الخصوصية.", true); return false; }
+    }
+    const raw = String(srcPhone?.value || "").trim();
+    const v = validatePhone(raw);
+    if(!v.ok){ setMsg(msgEl, v.msg || "رقم الهاتف غير صحيح", true); srcPhone?.focus(); return false; }
+
+    setMsg(msgEl, "");
+    busyOtpSend = true;
+    setBusy(triggerBtn, true);
+    let ok = false;
+    try {
+      if(loginPhone) loginPhone.value = formatCallPhone(v.value);
+      window._refOtpOrigin = origin;
+      window._refOtpPhone = formatCallPhone(v.value);
+      // حساب جديد: نحفظ الرمز السري ونعيّنه بعد ما يتأكد كود واتساب. نسيت الرمز: نطلب رمزاً جديداً بعد الكود.
+      if(origin === "signup"){ window._refSignupSecret = String(signupSecret?.value || ""); window._refPromptSecret = false; }
+      else { window._refSignupSecret = null; window._refPromptSecret = true; }
+      ok = await sendWhatsAppOtp();
+    } catch(e){ ok = false; }
+    busyOtpSend = false;
+    setBusy(triggerBtn, false);
+    if(!ok){ refreshLoginBtn(); return false; }
+    if(otpTarget) otpTarget.textContent = formatCallPhone(v.value);
+    if(otpInput) otpInput.value = "";
+    startCountdown();
+    go("otp");
+    refreshLoginBtn();
+    return true;
+  }
+
+  // ---------- الدخول بالهاتف + الرمز السري (كلمة مرور الحساب: 8 خانات فأكثر — حروف أو أرقام أو مزيج) ----------
+  async function collectLoginEmails(cleanPhone){
+    const list = [];
+    try {
+      const sb = window.supabase || supabase;
+      if(sb && sb.from){
+        const { data } = await sb.from("phones").select("email").eq("phone", cleanPhone).limit(1);
+        const row = Array.isArray(data) ? data[0] : data;
+        const em = row && row.email ? String(row.email).trim() : "";
+        if(_isPhoneAuthEmail(em)) list.push(em);
+      }
+    } catch(e){}
+    try { getPhoneAuthCandidates(cleanPhone).allAuthEmails.forEach(em => list.push(em)); } catch(e){}
+    const clean9 = cleanPhone.slice(-9);
+    list.push("wa_" + cleanPhone + "@tasawuqnow.com", "wa_" + cleanPhone + "@tasawuq.ly", "wa_" + clean9 + "@tasawuqnow.com");
+    return Array.from(new Set(list.map(x => String(x || "").trim()).filter(x => x && x.indexOf("@") > 0)));
+  }
+
+  async function loginWithSecret(){
+    if(busyLogin) return;
+    const raw = String(loginPhone?.value || "").trim();
+    const v = validatePhone(raw);
+    if(!v.ok){ setMsg(loginMsg, v.msg || "اكتب رقم هاتف صحيح", true); loginPhone?.focus(); return; }
+    const secret = String(loginPin?.value || "");
+    if(!_isStrongSecret(secret)){
+      setMsg(loginMsg, "الرمز السري لازم 8 خانات فأكثر — حروف أو أرقام أو الاثنين مع بعض (بدون فراغات).", true);
+      loginPin?.focus();
+      return;
+    }
+
+    setMsg(loginMsg, "");
+    busyLogin = true;
+    setBusy(loginBtn, true, "جاري التحقق...");
+
+    let loggedInUser = null;
+    let fatalCode = "";
+    let tried = 0;
+    try {
+      const emails = await collectLoginEmails(v.value);
+      for(const em of emails){
+        if(tried >= 6) break;
+        tried += 1;
+        try {
+          const res = await signInWithEmailAndPassword(auth, em, secret);
+          if(res && res.user){ loggedInUser = res.user; break; }
+        } catch(e){
+          const code = String((e && e.code) || "");
+          if(code === "auth/too-many-requests" || code === "auth/user-disabled" || code === "auth/network-request-failed" || code === "auth/operation-not-allowed"){
+            fatalCode = code;
+            break;
+          }
+          // بريد غير موجود أو رمز غلط — نجرّب الصيغة اللي بعدها
+        }
+      }
+    } catch(e){ fatalCode = String((e && e.code) || ""); }
+
+    if(loggedInUser){
+      _markHasSecret(v.value);
+      if(loginPin) loginPin.value = "";
+      try { localStorage.setItem("tasawuq_last_phone", v.value); } catch(e){}
+      showToast("🎉 مرحباً بك! تم تسجيل الدخول بنجاح 🇱🇾", "success", 4000);
+      try { if(typeof window.closeOverlay === "function") window.closeOverlay(); else ov.classList.add("hidden"); } catch(e){}
+    } else if(fatalCode === "auth/too-many-requests"){
+      setMsg(loginMsg, "حاولت بزاف — انتظر شوية وجرّب مرة ثانية، أو ادخل بكود واتساب من «نسيت الرمز السري؟».", true);
+    } else if(fatalCode === "auth/user-disabled"){
+      setMsg(loginMsg, "هذا الحساب موقوف — تواصل مع الدعم.", true);
+    } else if(fatalCode === "auth/network-request-failed"){
+      setMsg(loginMsg, "تعذّر الاتصال بالإنترنت — تأكد من الشبكة وجرّب مرة ثانية.", true);
+    } else {
+      setMsg(loginMsg, "رقم الهاتف أو الرمز السري غير صحيحين. إذا نسيته اضغط «نسيت الرمز السري؟» وندخّلك بكود واتساب.", true);
+      if(loginPin){ loginPin.value = ""; loginPin.focus(); }
+    }
+
+    busyLogin = false;
+    if(loginBtn){
+      loginBtn.textContent = loginBtn.dataset.oldText || "تسجيل الدخول";
+      delete loginBtn.dataset.oldText;
+    }
+    refreshLoginBtn();
+  }
+
+  // ---------- إعادة إرسال الكود ----------
+  async function resendOtp(){
+    if(busyOtpSend) return;
+    if(loginPhone && window._refOtpPhone) loginPhone.value = window._refOtpPhone;
+    busyOtpSend = true;
+    if(resendBtn) resendBtn.disabled = true;
+    let ok = false;
+    try { ok = await sendWhatsAppOtp(); } catch(e){ ok = false; }
+    busyOtpSend = false;
+    if(resendBtn) resendBtn.disabled = false;
+    if(ok){
+      if(otpInput) otpInput.value = "";
+      startCountdown();
+    }
+  }
+
+  // ---------- رجوع من شاشة الكود ----------
+  function otpBack(){
+    stopCountdown();
+    if(otpInput) otpInput.value = "";
+    const origin = window._refOtpOrigin === "signup" ? "signup" : "login";
+    if(origin === "signup") setMsg(signupMsg, "");
+    go(origin);
+  }
+
+  // ---------- إعادة ضبط الواجهة عند فتحها ----------
+  function resetUi(){
+    stopCountdown();
+    busyLogin = false;
+    busyOtpSend = false;
+    window._activeWaPinSession = null;
+    window._activeWaSession = null;
+    window._refOtpOrigin = null;
+    window._refOtpPhone = null;
+    window._refSignupSecret = null;
+    window._refPromptSecret = false;
+    [loginPhone, signupPhone, otpInput, signupName, signupSecret].forEach(el => { if(el) el.value = ""; });
+    if(loginPin){ loginPin.value = ""; loginPin.type = "password"; }
+    if(signupSecret) signupSecret.type = "password";
+    if(signupTerms) signupTerms.checked = false;
+    if(loginBtn){ loginBtn.textContent = "تسجيل الدخول"; delete loginBtn.dataset.oldText; }
+    if(signupBtn){ signupBtn.textContent = "إرسال كود التحقق عبر واتساب"; signupBtn.disabled = false; delete signupBtn.dataset.oldText; }
+    if(forgotBtn){ forgotBtn.disabled = false; delete forgotBtn.dataset.oldText; }
+    setMsg(loginMsg, "");
+    setMsg(signupMsg, "");
+    go("home");
+    refreshLoginBtn();
+  }
+  window.tasawuqAuthReset = resetUi;
+
+  // ---------- ربط الأحداث ----------
+  ov.addEventListener("click", (e) => {
+    const goBtn = e.target.closest("[data-r-go]");
+    if(goBtn){ e.preventDefault(); go(goBtn.getAttribute("data-r-go")); return; }
+    const eye = e.target.closest("[data-r-eye]");
+    if(eye){
+      const inp = byId(eye.getAttribute("data-r-eye"));
+      if(inp) inp.type = inp.type === "password" ? "text" : "password";
+      return;
+    }
+    const btn = e.target.closest("button");
+    const id = btn ? btn.id : "";
+    if(id === "rLoginBtn"){ loginWithSecret(); return; }
+    if(id === "rForgotPinBtn"){
+      const v = validatePhone(String(loginPhone?.value || "").trim());
+      if(!v.ok){ setMsg(loginMsg, "اكتب رقم هاتفك أولاً باش نرسلوا لك كود واتساب.", true); loginPhone?.focus(); return; }
+      sendOtp("login", forgotBtn);
+      return;
+    }
+    if(id === "rSignupBtn"){ sendOtp("signup", signupBtn); return; }
+    if(id === "rGoogleContinueBtn" || id === "rGoogleOtherBtn"){ if(typeof window.loginWithGoogle === "function") window.loginWithGoogle(); return; }
+    if(id === "rGuestContinueBtn"){
+      if(typeof window.closeOverlay === "function") window.closeOverlay(); else ov.classList.add("hidden");
+      return;
+    }
+    if(id === "rOtpResendBtn"){ resendOtp(); return; }
+    if(id === "rOtpBackBtn" || id === "rOtpChangePhoneBtn"){ otpBack(); return; }
+    if(id === "authWaConfirmBtn"){ if(typeof window.confirmWhatsAppOtp === "function") window.confirmWhatsAppOtp(); return; }
+  });
+
+  if(loginPhone) loginPhone.addEventListener("input", () => {
+    if(typeof window.formatPhoneInputLive === "function") window.formatPhoneInputLive(loginPhone);
+    if(loginMsg && loginMsg.classList.contains("err")) setMsg(loginMsg, "");
+    refreshLoginBtn();
+  });
+  if(loginPin){
+    loginPin.addEventListener("input", () => {
+      loginPin.value = String(loginPin.value || "").replace(/\s+/g, "").slice(0, 64);
+      if(loginMsg && loginMsg.classList.contains("err")) setMsg(loginMsg, "");
+      refreshLoginBtn();
+    });
+    loginPin.addEventListener("keydown", (e) => {
+      if(e.key === "Enter" && loginBtn && !loginBtn.disabled){ e.preventDefault(); loginWithSecret(); }
+    });
+  }
+  if(loginPhone) loginPhone.addEventListener("keydown", (e) => {
+    if(e.key === "Enter"){ e.preventDefault(); if(loginPin && !loginPin.value) loginPin.focus(); else if(loginBtn && !loginBtn.disabled) loginWithSecret(); }
+  });
+  if(signupPhone) signupPhone.addEventListener("input", () => {
+    if(typeof window.formatPhoneInputLive === "function") window.formatPhoneInputLive(signupPhone);
+    if(signupMsg && signupMsg.classList.contains("err")) setMsg(signupMsg, "");
+  });
+  if(signupName) signupName.addEventListener("input", () => { if(signupMsg && signupMsg.classList.contains("err")) setMsg(signupMsg, ""); });
+  if(signupSecret){
+    signupSecret.addEventListener("input", () => {
+      signupSecret.value = String(signupSecret.value || "").replace(/\s+/g, "").slice(0, 64);
+      if(signupMsg && signupMsg.classList.contains("err")) setMsg(signupMsg, "");
+    });
+    signupSecret.addEventListener("keydown", (e) => {
+      if(e.key === "Enter" && !busyOtpSend){ e.preventDefault(); sendOtp("signup", signupBtn); }
+    });
+  }
+  if(signupTerms) signupTerms.addEventListener("change", () => { if(signupMsg && signupMsg.classList.contains("err")) setMsg(signupMsg, ""); });
+  if(otpInput) otpInput.addEventListener("input", () => {
+    otpInput.value = String(otpInput.value || "").replace(/\D/g, "").slice(0, 4);
+    if(otpInput.value.length === 4 && typeof window.confirmWhatsAppOtp === "function") window.confirmWhatsAppOtp();
+  });
+
+  // كل مرة تنفتح نافذة الدخول نرجّعها للشاشة الرئيسية (عشان الزائر يشوف الواجهة الجديدة كاملة)
+  let wasHidden = ov.classList.contains("hidden");
+  if(typeof MutationObserver !== "undefined"){
+    new MutationObserver(() => {
+      const hidden = ov.classList.contains("hidden");
+      if(wasHidden && !hidden) resetUi();
+      wasHidden = hidden;
+    }).observe(ov, { attributes: true, attributeFilter: ["class"] });
+  }
+  go("home");
+})();
+
 window.switchAuthTab = function(tab){
   window._authActiveTab = tab;
   const waSection = document.getElementById("authWaSection");
@@ -21552,14 +21892,14 @@ window.sendWhatsAppOtp = async function(){
   if(!rawPhone){
     showToast("الرجاء كتابة رقم الهاتف أولاً", "warn");
     phoneInput?.focus();
-    return;
+    return false;
   }
 
   const v = validatePhone(rawPhone);
   if(!v.ok){
     showToast(v.msg || "رقم الهاتف غير صحيح", "error");
     phoneInput?.focus();
-    return;
+    return false;
   }
   const cleanPhone = v.value;
   const localPhone = formatCallPhone(cleanPhone);
@@ -21599,7 +21939,7 @@ window.sendWhatsAppOtp = async function(){
 
   if(!dispatchRes.ok){
     showToast("❌ " + (dispatchRes.error || "تعذر إرسال كود التحقق عبر واتساب"), "error", 5500);
-    return;
+    return false;
   }
 
   const step1 = document.getElementById("authWaStepPhone");
@@ -21619,6 +21959,7 @@ window.sendWhatsAppOtp = async function(){
 
   startWaResendCountdown();
   showToast("💬 تم إرسال كود التحقق السري إلى واتساب المسجل بالهاتف", "success", 5000);
+  return true;
 };
 
 function startWaResendCountdown(){
@@ -21673,6 +22014,60 @@ window.backToWaPhoneStep = function(){
   const phoneInput = document.getElementById("authWaPhoneNumber");
   if(phoneInput) phoneInput.focus();
 };
+
+/* ===== الرمز السري الجديد (8 خانات فأكثر، حروف + أرقام) — كلمة مرور حساب Firebase للهاتف ===== */
+function _isStrongSecret(v){
+  const s = String(v || "");
+  if(s.length < 8 || s.length > 64) return false;
+  if(/\s/.test(s)) return false;
+  // أي تركيبة مقبولة: أرقام فقط، حروف فقط، أو الاثنين مع بعض (حروف لاتينية أو عربية + أرقام)
+  return /[A-Za-z0-9\u0600-\u06FF]/.test(s);
+}
+
+function _isPhoneAuthEmail(email){
+  const e = String(email || "").trim().toLowerCase();
+  if(!e || e.indexOf("@") < 1) return false;
+  if(!/@(tasawuqnow\.com|tasawuq\.ly)$/.test(e)) return false;
+  return /^(wa_|phone_|\d)/.test(e);
+}
+
+function _secretFlagKey(phone){
+  return "tasawuq_has_password_" + _pinPhone9(phone);
+}
+
+function _markHasSecret(phone){
+  const phone9 = _pinPhone9(phone);
+  if(phone9.length !== 9) return;
+  try { localStorage.setItem("tasawuq_has_password_" + phone9, "1"); } catch(e){}
+}
+
+function _hasSecretFlag(phone){
+  try { return localStorage.getItem(_secretFlagKey(phone)) === "1"; } catch(e){ return false; }
+}
+
+function _secretErrorMessage(err){
+  const code = String((err && err.code) || "");
+  if(code === "auth/requires-recent-login") return "لأسباب أمنية لازم تأكد هويتك من جديد: ادخل بكود واتساب وبعدها عيّن الرمز السري.";
+  if(code === "auth/weak-password") return "الرمز السري ضعيف — استعمل 8 خانات فأكثر (حروف أو أرقام أو الاثنين مع بعض).";
+  if(code === "auth/network-request-failed") return "تعذّر الاتصال بالإنترنت — تأكد من الشبكة وجرّب مرة ثانية.";
+  if(code === "auth/too-many-requests") return "حاولت بزاف — انتظر شوية وجرّب مرة ثانية.";
+  if(code === "app/google-account") return "هذا الحساب مربوط بحساب جوجل — الدخول بيه يتم من زر «المتابعة بحساب جوجل».";
+  return (err && err.message) || "تعذّر حفظ الرمز السري";
+}
+
+async function setPhoneAccountSecret(phone, secret){
+  if(!_isStrongSecret(secret)){
+    const e = new Error("الرمز السري لازم 8 خانات فأكثر — حروف أو أرقام أو الاثنين مع بعض"); e.code = "app/weak-secret"; throw e;
+  }
+  const me = (typeof auth !== "undefined" && auth && auth.currentUser) ? auth.currentUser : null;
+  if(!me){ const e = new Error("سجّل الدخول أولاً"); e.code = "app/no-user"; throw e; }
+  if(me.email && !_isPhoneAuthEmail(me.email)){
+    const e = new Error("هذا الحساب مربوط بحساب جوجل — الدخول بيه يتم من زر «المتابعة بحساب جوجل»."); e.code = "app/google-account"; throw e;
+  }
+  await updatePassword(me, secret);
+  _markHasSecret(phone);
+  return true;
+}
 
 function getPhoneAuthCandidates(cleanPhone){
   const clean9 = cleanPhone.startsWith("218") ? cleanPhone.slice(3) : cleanPhone.replace(/^0+/, "");
@@ -21741,6 +22136,8 @@ function _writeLocalLoginPin(phone9, obj){
 async function checkPhoneHasPin(cleanPhone){
   const phone9 = _pinPhone9(cleanPhone);
   if(phone9.length !== 9) return { ok: false, hasPin: false, locked: false };
+  // الرمز السري الجديد (8 خانات فأكثر) محفوظ ككلمة مرور حساب Firebase — نعتمد علم محلي على هذا الجهاز
+  if(_hasSecretFlag(cleanPhone)) return { ok: true, hasPin: true, locked: false, lockedUntil: 0 };
   const sb = window.supabase || supabase;
   try {
     const { data, error } = await sb.rpc("check_phone_has_pin", { p_phone: cleanPhone });
@@ -21901,7 +22298,7 @@ window.refreshEditProfileLoginPinCard = async function(){
   const me = (typeof auth !== "undefined" && auth) ? auth.currentUser : null;
   let phone = (myProfile && myProfile.phone) || (document.getElementById("myPhone")?.value || "");
   if(!phone && me && me.email && me.email.startsWith("wa_")){
-    phone = me.email.replace(/^wa_/, "").split("@")[0];
+    phone = me.email.replace(/^wa_/i, "").split("@")[0].split("_v")[0].replace(/[^0-9]/g, "");
   }
   const v = validatePhone(phone);
   if(!v.ok){
@@ -21913,17 +22310,17 @@ window.refreshEditProfileLoginPinCard = async function(){
   }
   const res = await checkPhoneHasPin(v.value);
   if(res && res.ok && res.hasPin){
-    titleEl.textContent = "✅ رمز الدخول السريع مفعّل";
+    titleEl.textContent = "✅ الرمز السري مفعّل";
     titleEl.style.color = "#059669";
-    statusEl.textContent = "يمكنك تسجيل الدخول مستقبلاً برقم هاتفك (" + formatCallPhone(v.value) + ") والرمز السري مباشرة بدون كود واتساب.";
+    statusEl.textContent = "تقدر تدخل مستقبلاً برقم هاتفك (" + formatCallPhone(v.value) + ") والرمز السري (8 خانات فأكثر) مباشرة بدون كود واتساب.";
     if(iconEl) iconEl.textContent = "🛡️";
-    if(btnLblEl) btnLblEl.textContent = "تعديل رمز تسجيل الدخول السريع";
+    if(btnLblEl) btnLblEl.textContent = "تعديل الرمز السري";
   } else {
-    titleEl.textContent = "⚠️ لا يوجد رمز دخول سريع بعد";
+    titleEl.textContent = "⚠️ ما عندكش رمز سري بعد";
     titleEl.style.color = "#d97706";
-    statusEl.textContent = "أضف رمزاً سرياً الآن لحسابك (" + formatCallPhone(v.value) + ") لتتمكن من الدخول السريع لاحقاً بدون كود واتساب.";
+    statusEl.textContent = "أضف رمزاً سرياً (8 خانات فأكثر — حروف أو أرقام) لحسابك (" + formatCallPhone(v.value) + ") باش تدخل بيه لاحقاً بدون كود واتساب.";
     if(iconEl) iconEl.textContent = "🔑";
-    if(btnLblEl) btnLblEl.textContent = "إضافة رمز تسجيل الدخول السريع";
+    if(btnLblEl) btnLblEl.textContent = "إضافة رمز سري";
   }
 };
 
@@ -22047,11 +22444,63 @@ window.submitPhoneLoginPin = async function(){
   }
 };
 
+/* ===== نافذة الرمز السري (حفظ / تغيير) — فحص مباشر للشروط ===== */
+function _lpCheckModal(){
+  const p1 = document.getElementById("loginPinInput1");
+  const p2 = document.getElementById("loginPinInput2");
+  const v1 = String(p1?.value || "");
+  const v2 = String(p2?.value || "");
+  const noSpace = !/\s/.test(v1);
+  const len = v1.length >= 8 && v1.length <= 64 && noSpace;
+  const chars = v1.length > 0 && noSpace && /[A-Za-z0-9\u0600-\u06FF]/.test(v1);
+  const match = v1.length > 0 && v1 === v2;
+  const set = (id, ok) => { const el = document.getElementById(id); if(el) el.classList.toggle("ok", !!ok); };
+  set("lpRuleLen", len);
+  set("lpRuleChars", chars);
+  set("lpRuleMatch", match);
+  const btn = document.getElementById("btnSaveLoginPin");
+  if(btn && !btn.dataset.busy) btn.disabled = !(len && chars && match);
+  return { ok: len && chars && match, len, chars, match };
+}
+window.tasawuqSecretModalCheck = _lpCheckModal;
+
+function _bindLoginPinModal(){
+  const ov = document.getElementById("loginPinModalOverlay");
+  if(!ov || ov.dataset.lpBound === "1") return;
+  ov.dataset.lpBound = "1";
+  ov.addEventListener("click", (e) => {
+    const eye = e.target.closest("[data-lp-eye]");
+    if(eye){
+      const inp = document.getElementById(eye.getAttribute("data-lp-eye"));
+      if(inp){
+        inp.type = inp.type === "password" ? "text" : "password";
+        eye.classList.toggle("on", inp.type === "text");
+        eye.setAttribute("aria-pressed", inp.type === "text" ? "true" : "false");
+      }
+    }
+  });
+  ["loginPinInput1", "loginPinInput2"].forEach((id) => {
+    const inp = document.getElementById(id);
+    if(!inp) return;
+    inp.addEventListener("input", () => {
+      inp.value = String(inp.value || "").replace(/\s+/g, "").slice(0, 64);
+      _lpCheckModal();
+    });
+    inp.addEventListener("keydown", (e) => {
+      if(e.key === "Enter"){
+        e.preventDefault();
+        if(id === "loginPinInput1") document.getElementById("loginPinInput2")?.focus();
+        else if(typeof window.submitSetupLoginPin === "function") window.submitSetupLoginPin();
+      }
+    });
+  });
+}
+
 window.openLoginPinModal = async function(opts = {}){
   const me = (typeof auth !== "undefined" && auth) ? auth.currentUser : null;
   let phone = opts.phone || (myProfile && myProfile.phone) || (document.getElementById("myPhone")?.value || "");
   if(!phone && me && me.email && me.email.startsWith("wa_")){
-    phone = me.email.replace(/^wa_/, "").split("@")[0];
+    phone = me.email.replace(/^wa_/i, "").split("@")[0].split("_v")[0].replace(/[^0-9]/g, "");
   }
   const v = validatePhone(phone);
   if(!v.ok){
@@ -22067,8 +22516,22 @@ window.openLoginPinModal = async function(opts = {}){
   const ov = document.getElementById("loginPinModalOverlay");
   const p1 = document.getElementById("loginPinInput1");
   const p2 = document.getElementById("loginPinInput2");
-  if(p1) p1.value = "";
-  if(p2) p2.value = "";
+  const desc = document.getElementById("loginPinModalDesc");
+  const title = document.getElementById("loginPinModalTitle");
+  const manage = (window._loginPinCtx.mode === "manage");
+  if(title) title.textContent = manage ? "تغيير الرمز السري" : "الرمز السري";
+  if(desc){
+    desc.innerHTML = manage
+      ? "غيّر رمزك السري أو عيّنه من جديد — <b>8 خانات فأكثر</b> حروف أو أرقام أو الاثنين مع بعض. تدخل بيه برقم هاتفك بدون كود واتساب."
+      : "اختر رمزاً سرياً من <b>8 خانات فأكثر</b> — حروف أو أرقام أو الاثنين مع بعض — لتسجيل الدخول برقم هاتفك بدون كود واتساب. <b>هذا الرمز منفصل عن الرمز السري للمحفظة.</b>";
+  }
+  if(p1){ p1.value = ""; p1.type = "password"; }
+  if(p2){ p2.value = ""; p2.type = "password"; }
+  try {
+    _bindLoginPinModal();
+    if(ov) ov.querySelectorAll("[data-lp-eye]").forEach(b => { b.classList.remove("on"); b.setAttribute("aria-pressed", "false"); });
+    _lpCheckModal();
+  } catch(e){}
   if(ov){ ov.classList.remove("hidden"); setTimeout(() => p1?.focus(), 150); }
 };
 
@@ -22081,8 +22544,8 @@ window.submitSetupLoginPin = async function(){
   const ctx = window._loginPinCtx || {};
   const p1 = (document.getElementById("loginPinInput1")?.value || "").trim();
   const p2 = (document.getElementById("loginPinInput2")?.value || "").trim();
-  if(!/^\d{6}$/.test(p1)){
-    showToast("يجب أن يتكون رمز الدخول السري من 6 أرقام", "warn");
+  if(!_isStrongSecret(p1)){
+    showToast("الرمز السري لازم 8 خانات فأكثر — حروف أو أرقام أو الاثنين مع بعض (بدون فراغات)", "warn", 4500);
     document.getElementById("loginPinInput1")?.focus();
     return;
   }
@@ -22093,18 +22556,19 @@ window.submitSetupLoginPin = async function(){
   }
   const btn = document.getElementById("btnSaveLoginPin");
   const oldHtml = btn ? btn.innerHTML : "";
-  if(btn){ btn.disabled = true; btn.innerHTML = "⏳ جاري التشفير والحفظ..."; }
+  if(btn){ btn.dataset.busy = "1"; btn.disabled = true; btn.innerHTML = "⏳ جاري حفظ الرمز السري..."; }
   try {
-    await savePhoneLoginPin(ctx.phone || "", p1, ctx.uid || "", ctx.authEmail || "");
+    await setPhoneAccountSecret(ctx.phone || "", p1);
     closeLoginPinModal();
     if(typeof window.refreshEditProfileLoginPinCard === "function"){
       window.refreshEditProfileLoginPinCard();
     }
-    showToast("✅ تم تفعيل رمز الدخول السريع بنجاح! يمكنك الدخول به مستقبلاً بدون OTP", "success", 4500);
+    showToast("✅ تم حفظ الرمز السري! من الآن تدخل برقم هاتفك والرمز السري بدون كود واتساب", "success", 5000);
   } catch(e){
-    showToast("❌ " + (e.message || "تعذر حفظ رمز الدخول"), "error", 4000);
+    showToast("❌ " + _secretErrorMessage(e), "error", 5500);
   } finally {
-    if(btn){ btn.disabled = false; btn.innerHTML = oldHtml; }
+    if(btn){ delete btn.dataset.busy; btn.innerHTML = oldHtml; btn.disabled = false; }
+    try { _lpCheckModal(); } catch(e){}
   }
 };
 
@@ -22128,6 +22592,7 @@ window.confirmWhatsAppOtp = async function(){
   const nameBox = document.getElementById("authWaNameBox");
   const nameInput = document.getElementById("authWaFullName");
   const confirmBtn = document.getElementById("authWaConfirmBtn");
+  if(confirmBtn && confirmBtn.disabled) return;
 
   const enteredCode = (otpInput?.value || "").trim();
   if(!enteredCode || enteredCode.length < 4){
@@ -22173,7 +22638,6 @@ window.confirmWhatsAppOtp = async function(){
     } else {
       // 2. تسجيل دخول أو إنشاء حساب برقم الهاتف عبر واتساب
       const clean9 = cleanPhone.slice(-9);
-      const clean8 = cleanPhone.slice(-8);
       const allAuthEmails = [
         "wa_" + cleanPhone + "@tasawuqnow.com",
         "wa_" + cleanPhone + "@tasawuq.ly",
@@ -22182,65 +22646,47 @@ window.confirmWhatsAppOtp = async function(){
         cleanPhone + "@tasawuqnow.com"
       ];
 
-      const pwdCandidates = [
-        "TasawuqWa#" + cleanPhone + "#2026",
-        "TasawuqWa#" + cleanPhone + "#" + clean8.slice(-4),
-        "TasawuqWa#" + cleanPhone,
-        "Tasawuq#" + cleanPhone + "#2026",
-        "Tasawuq#" + cleanPhone,
-        cleanPhone,
-        "wa_" + cleanPhone,
-        "TasawuqWa#0" + clean9 + "#2026",
-        "Tasawuq#0" + clean9 + "#2026",
-        "0" + clean9,
-        clean9,
-        "Tasawuq#2026",
-        "Tasawuq#2025",
-        "12345678",
-        "123456",
-        "TasawuqWa#" + cleanPhone + "#2025"
-      ];
+      const legacyPhonePassword = "TasawuqWa#" + cleanPhone + "#2026";
 
-      // أ) محاولة الدخول بالحسابات المسجلة مسبقاً
-      for (const authEmail of allAuthEmails) {
-        for (const pwd of pwdCandidates) {
-          try {
-            const res = await signInWithEmailAndPassword(auth, authEmail, pwd);
-            loggedInUser = res.user;
-            break;
-          } catch(e){}
+      // 0) بريد حساب الهاتف المحفوظ في جدول phones (يشمل الحسابات الاحتياطية wa_..._v...)
+      try {
+        const sbEarly = window.supabase || supabase;
+        if(sbEarly && sbEarly.from){
+          const { data: pRow } = await sbEarly.from("phones").select("email").eq("phone", cleanPhone).limit(1);
+          const row = Array.isArray(pRow) ? pRow[0] : pRow;
+          const knownEmail = row && row.email ? String(row.email).trim() : "";
+          if(_isPhoneAuthEmail(knownEmail) && allAuthEmails.indexOf(knownEmail) === -1) allAuthEmails.unshift(knownEmail);
         }
-        if (loggedInUser) break;
-      }
+      } catch(e){}
 
-      // ب) إذا لم نتمكن من الدخول، نحاول إنشاء حساب بالصيغ المعتمدة
-      if (!loggedInUser) {
+      // إذا صاحب الرقم عيّن رمزاً سرياً خاصاً (8 خانات فأكثر) فكلمة المرور القديمة ما تنفعش —
+      // ندخل مباشرة بحساب Firebase جديد وبنربطوه بنفس رقم الهاتف (نفس مسار الحل الاحتياطي تحت)
+      const customSecretLikely = !!window._refPromptSecret || _hasSecretFlag(cleanPhone);
+
+      // أ) محاولة الدخول بالحسابات القديمة (كلمة المرور القديمة المشتقة من رقم الهاتف)
+      if(!customSecretLikely){
         for (const authEmail of allAuthEmails) {
           try {
-            const cred = await createUserWithEmailAndPassword(auth, authEmail, pwdCandidates[0]);
-            loggedInUser = cred.user;
-            break;
-          } catch(createErr) {
-            if (createErr.code === "auth/email-already-in-use") {
-              for (const ep of pwdCandidates) {
-                try {
-                  const r = await signInWithEmailAndPassword(auth, authEmail, ep);
-                  loggedInUser = r.user;
-                  break;
-                } catch(e){}
-              }
-            }
-          }
-          if (loggedInUser) break;
+            const res = await signInWithEmailAndPassword(auth, authEmail, legacyPhonePassword);
+            if(res && res.user){ loggedInUser = res.user; break; }
+          } catch(e){}
         }
       }
 
-      // ج) الحل الجذري لمنع تعليق شاشة التحقق: إذا كان الإيميل محجوزاً بكلمة سر قديمة غير معروفة
+      // ب) إذا لم نتمكن من الدخول، نحاول إنشاء حساب بالصيغة الأساسية
+      if (!loggedInUser && !customSecretLikely) {
+        try {
+          const cred = await createUserWithEmailAndPassword(auth, allAuthEmails[0], legacyPhonePassword);
+          loggedInUser = cred.user;
+        } catch(createErr){}
+      }
+
+      // ج) الحل الجذري لمنع تعليق شاشة التحقق: إذا كان الإيميل محجوزاً بكلمة سر قديمة/رمز سري خاص غير معروف
       // ننشئ حساب موثق فوري برقم الهاتف ليتم ربطه بسجل المستخدم في Supabase بدون أي تعليق
       if (!loggedInUser) {
         const fallbackAuthEmail = "wa_" + cleanPhone + "_v" + Date.now().toString(36) + "@tasawuqnow.com";
         try {
-          const cred = await createUserWithEmailAndPassword(auth, fallbackAuthEmail, pwdCandidates[0]);
+          const cred = await createUserWithEmailAndPassword(auth, fallbackAuthEmail, legacyPhonePassword);
           loggedInUser = cred.user;
         } catch(fallbackErr) {
           console.warn("Fallback auth registration notice:", fallbackErr);
@@ -22488,16 +22934,29 @@ window.confirmWhatsAppOtp = async function(){
       showToast("🎉 مرحباً بك! تم تسجيل الدخول وتوثيق رقم هاتفك بنجاح 🇱🇾", "success", 4000);
       try { closeOverlay(); } catch(e){}
       try {
-        const pinStatus = await checkPhoneHasPin(cleanPhone);
-        if(pinStatus && pinStatus.ok && !pinStatus.hasPin){
-          setTimeout(() => {
-            openLoginPinModal({
-              mode: "setupAfterOtp",
-              phone: cleanPhone,
-              uid: loggedInUser.uid,
-              authEmail: loggedInUser.email || ""
-            });
-          }, 450);
+        const pendingSecret = String(window._refSignupSecret || "");
+        const shouldPromptSecret = !!window._refPromptSecret || !!window._refOtpOrigin;
+        window._refSignupSecret = null;
+        window._refPromptSecret = false;
+        window._refOtpOrigin = null;
+        // الرمز السري (8 خانات فأكثر) = كلمة مرور حساب Firebase للهاتف — نعيّنه فقط لحسابات الهاتف (مو حسابات جوجل)
+        if(_isPhoneAuthEmail(loggedInUser.email)){
+          if(pendingSecret){
+            try {
+              await setPhoneAccountSecret(cleanPhone, pendingSecret);
+              try { if(typeof window.refreshEditProfileLoginPinCard === "function") window.refreshEditProfileLoginPinCard(); } catch(e){}
+              showToast("✅ تم تعيين الرمز السري! من المرة الجاية ادخل برقم هاتفك والرمز السري", "success", 5500);
+            } catch(secErr){
+              showToast("⚠️ " + _secretErrorMessage(secErr), "warn", 5500);
+              setTimeout(() => {
+                try { openLoginPinModal({ mode: "setupAfterOtp", phone: cleanPhone, uid: loggedInUser.uid, authEmail: loggedInUser.email || "" }); } catch(e){}
+              }, 600);
+            }
+          } else if(shouldPromptSecret){
+            setTimeout(() => {
+              try { openLoginPinModal({ mode: "setupAfterOtp", phone: cleanPhone, uid: loggedInUser.uid, authEmail: loggedInUser.email || "" }); } catch(e){}
+            }, 450);
+          }
         }
       } catch(e){}
     }
