@@ -22052,6 +22052,9 @@ function _secretErrorMessage(err){
   if(code === "auth/network-request-failed") return "تعذّر الاتصال بالإنترنت — تأكد من الشبكة وجرّب مرة ثانية.";
   if(code === "auth/too-many-requests") return "حاولت بزاف — انتظر شوية وجرّب مرة ثانية.";
   if(code === "app/google-account") return "هذا الحساب مربوط بحساب جوجل — الدخول بيه يتم من زر «المتابعة بحساب جوجل».";
+  if(code === "app/wrong-current") return "الرمز السري الحالي غير صحيح — تأكد منه وجرّب مرة ثانية.";
+  if(code === "app/no-current") return "اكتب الرمز السري الحالي أولاً.";
+  if(code === "app/no-user") return "سجّل الدخول أولاً.";
   return (err && err.message) || "تعذّر حفظ الرمز السري";
 }
 
@@ -22065,6 +22068,36 @@ async function setPhoneAccountSecret(phone, secret){
     const e = new Error("هذا الحساب مربوط بحساب جوجل — الدخول بيه يتم من زر «المتابعة بحساب جوجل»."); e.code = "app/google-account"; throw e;
   }
   await updatePassword(me, secret);
+  _markHasSecret(phone);
+  return true;
+}
+
+// تغيير الرمز السري من داخل الموقع: نتأكد من الرمز الحالي (إعادة دخول بنفس البريد) وبعدها نخزن الجديد
+async function changePhoneAccountSecret(phone, currentSecret, newSecret){
+  if(!_isStrongSecret(newSecret)){
+    const e = new Error("الرمز السري لازم 8 خانات فأكثر — حروف أو أرقام أو الاثنين مع بعض"); e.code = "app/weak-secret"; throw e;
+  }
+  const cur = String(currentSecret || "");
+  if(!cur){ const e = new Error("اكتب الرمز السري الحالي"); e.code = "app/no-current"; throw e; }
+  const me = (typeof auth !== "undefined" && auth && auth.currentUser) ? auth.currentUser : null;
+  if(!me){ const e = new Error("سجّل الدخول أولاً"); e.code = "app/no-user"; throw e; }
+  if(!me.email || !_isPhoneAuthEmail(me.email)){
+    const e = new Error("هذا الحساب مربوط بحساب جوجل — الدخول بيه يتم من زر «المتابعة بحساب جوجل»."); e.code = "app/google-account"; throw e;
+  }
+  // 1) الرمز الحالي لازم يكون صحيح = إعادة تسجيل الدخول بنفس بريد الحساب
+  let freshUser = null;
+  try {
+    const res = await signInWithEmailAndPassword(auth, me.email, cur);
+    freshUser = (res && res.user) || null;
+  } catch(err){
+    const code = String((err && err.code) || "");
+    if(code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found" || code === "auth/invalid-login-credentials"){
+      const e = new Error("الرمز السري الحالي غير صحيح"); e.code = "app/wrong-current"; throw e;
+    }
+    throw err;
+  }
+  // 2) نخزن الرمز الجديد ككلمة مرور الحساب
+  await updatePassword(freshUser || (auth && auth.currentUser) || me, newSecret);
   _markHasSecret(phone);
   return true;
 }
@@ -22448,19 +22481,27 @@ window.submitPhoneLoginPin = async function(){
 function _lpCheckModal(){
   const p1 = document.getElementById("loginPinInput1");
   const p2 = document.getElementById("loginPinInput2");
+  const cur = document.getElementById("loginPinCurrent");
+  const curField = document.getElementById("lpCurrentField");
+  const needCurrent = !!(curField && !curField.classList.contains("hidden"));
   const v1 = String(p1?.value || "");
   const v2 = String(p2?.value || "");
+  const vc = String(cur?.value || "");
   const noSpace = !/\s/.test(v1);
   const len = v1.length >= 8 && v1.length <= 64 && noSpace;
   const chars = v1.length > 0 && noSpace && /[A-Za-z0-9\u0600-\u06FF]/.test(v1);
   const match = v1.length > 0 && v1 === v2;
+  const curOk = !needCurrent || (vc.length > 0 && !/\s/.test(vc));
   const set = (id, ok) => { const el = document.getElementById(id); if(el) el.classList.toggle("ok", !!ok); };
+  const ruleCur = document.getElementById("lpRuleCurrent");
+  if(ruleCur){ ruleCur.classList.toggle("hidden", !needCurrent); set("lpRuleCurrent", curOk); }
   set("lpRuleLen", len);
   set("lpRuleChars", chars);
   set("lpRuleMatch", match);
+  const allOk = len && chars && match && curOk;
   const btn = document.getElementById("btnSaveLoginPin");
-  if(btn && !btn.dataset.busy) btn.disabled = !(len && chars && match);
-  return { ok: len && chars && match, len, chars, match };
+  if(btn && !btn.dataset.busy) btn.disabled = !allOk;
+  return { ok: allOk, len, chars, match, curOk, needCurrent };
 }
 window.tasawuqSecretModalCheck = _lpCheckModal;
 
@@ -22479,7 +22520,7 @@ function _bindLoginPinModal(){
       }
     }
   });
-  ["loginPinInput1", "loginPinInput2"].forEach((id) => {
+  ["loginPinCurrent", "loginPinInput1", "loginPinInput2"].forEach((id) => {
     const inp = document.getElementById(id);
     if(!inp) return;
     inp.addEventListener("input", () => {
@@ -22489,7 +22530,8 @@ function _bindLoginPinModal(){
     inp.addEventListener("keydown", (e) => {
       if(e.key === "Enter"){
         e.preventDefault();
-        if(id === "loginPinInput1") document.getElementById("loginPinInput2")?.focus();
+        if(id === "loginPinCurrent") document.getElementById("loginPinInput1")?.focus();
+        else if(id === "loginPinInput1") document.getElementById("loginPinInput2")?.focus();
         else if(typeof window.submitSetupLoginPin === "function") window.submitSetupLoginPin();
       }
     });
@@ -22507,24 +22549,31 @@ window.openLoginPinModal = async function(opts = {}){
     showToast("يرجى توثيق رقم هاتفك في الملف الشخصي أولاً لتفعيل رمز الدخول السريع", "warn", 4000);
     return;
   }
+  const mode = opts.mode || "manage";
+  // تغيير الرمز من داخل الموقع: لو الحساب عنده رمز سري خاص نطلب الرمز الحالي أولاً
+  const needCurrent = (mode === "manage") && _hasSecretFlag(v.value);
   window._loginPinCtx = {
-    mode: opts.mode || "manage",
+    mode: mode,
+    needCurrent: needCurrent,
     phone: v.value,
     uid: opts.uid || (me && me.uid) || "",
     authEmail: opts.authEmail || (me && me.email) || ""
   };
   const ov = document.getElementById("loginPinModalOverlay");
+  const curField = document.getElementById("lpCurrentField");
+  const cur = document.getElementById("loginPinCurrent");
   const p1 = document.getElementById("loginPinInput1");
   const p2 = document.getElementById("loginPinInput2");
   const desc = document.getElementById("loginPinModalDesc");
   const title = document.getElementById("loginPinModalTitle");
-  const manage = (window._loginPinCtx.mode === "manage");
-  if(title) title.textContent = manage ? "تغيير الرمز السري" : "الرمز السري";
+  if(curField) curField.classList.toggle("hidden", !needCurrent);
+  if(title) title.textContent = needCurrent ? "تغيير الرمز السري" : (mode === "manage" ? "إضافة رمز سري" : "الرمز السري");
   if(desc){
-    desc.innerHTML = manage
-      ? "غيّر رمزك السري أو عيّنه من جديد — <b>8 خانات فأكثر</b> حروف أو أرقام أو الاثنين مع بعض. تدخل بيه برقم هاتفك بدون كود واتساب."
+    desc.innerHTML = needCurrent
+      ? "اكتب رمزك السري الحالي أولاً، وبعدها اختر رمزاً جديداً — <b>8 خانات فأكثر</b> حروف أو أرقام أو الاثنين مع بعض. <b>ما يتغيرش الرمز إلا إذا كان الحالي صحيح.</b>"
       : "اختر رمزاً سرياً من <b>8 خانات فأكثر</b> — حروف أو أرقام أو الاثنين مع بعض — لتسجيل الدخول برقم هاتفك بدون كود واتساب. <b>هذا الرمز منفصل عن الرمز السري للمحفظة.</b>";
   }
+  if(cur){ cur.value = ""; cur.type = "password"; }
   if(p1){ p1.value = ""; p1.type = "password"; }
   if(p2){ p2.value = ""; p2.type = "password"; }
   try {
@@ -22532,7 +22581,7 @@ window.openLoginPinModal = async function(opts = {}){
     if(ov) ov.querySelectorAll("[data-lp-eye]").forEach(b => { b.classList.remove("on"); b.setAttribute("aria-pressed", "false"); });
     _lpCheckModal();
   } catch(e){}
-  if(ov){ ov.classList.remove("hidden"); setTimeout(() => p1?.focus(), 150); }
+  if(ov){ ov.classList.remove("hidden"); setTimeout(() => (needCurrent ? cur : p1)?.focus(), 150); }
 };
 
 window.closeLoginPinModal = function(){
@@ -22544,6 +22593,15 @@ window.submitSetupLoginPin = async function(){
   const ctx = window._loginPinCtx || {};
   const p1 = (document.getElementById("loginPinInput1")?.value || "").trim();
   const p2 = (document.getElementById("loginPinInput2")?.value || "").trim();
+  const curEl = document.getElementById("loginPinCurrent");
+  const curField = document.getElementById("lpCurrentField");
+  const needCurrent = !!(curField && !curField.classList.contains("hidden"));
+  const cur = needCurrent ? String(curEl?.value || "").trim() : "";
+  if(needCurrent && !cur){
+    showToast("اكتب الرمز السري الحالي أولاً لتأكيد التغيير", "warn", 4000);
+    curEl?.focus();
+    return;
+  }
   if(!_isStrongSecret(p1)){
     showToast("الرمز السري لازم 8 خانات فأكثر — حروف أو أرقام أو الاثنين مع بعض (بدون فراغات)", "warn", 4500);
     document.getElementById("loginPinInput1")?.focus();
@@ -22554,17 +22612,33 @@ window.submitSetupLoginPin = async function(){
     document.getElementById("loginPinInput2")?.focus();
     return;
   }
+  if(needCurrent && p1 === cur){
+    showToast("الرمز السري الجديد لازم يختلف عن الرمز الحالي", "warn", 4500);
+    document.getElementById("loginPinInput1")?.focus();
+    return;
+  }
   const btn = document.getElementById("btnSaveLoginPin");
   const oldHtml = btn ? btn.innerHTML : "";
   if(btn){ btn.dataset.busy = "1"; btn.disabled = true; btn.innerHTML = "⏳ جاري حفظ الرمز السري..."; }
   try {
-    await setPhoneAccountSecret(ctx.phone || "", p1);
+    if(needCurrent) await changePhoneAccountSecret(ctx.phone || "", cur, p1);
+    else await setPhoneAccountSecret(ctx.phone || "", p1);
     closeLoginPinModal();
     if(typeof window.refreshEditProfileLoginPinCard === "function"){
       window.refreshEditProfileLoginPinCard();
     }
-    showToast("✅ تم حفظ الرمز السري! من الآن تدخل برقم هاتفك والرمز السري بدون كود واتساب", "success", 5000);
+    showToast(
+      needCurrent
+        ? "✅ تم تغيير الرمز السري! استعمل الرمز الجديد من الآن مع رقم هاتفك"
+        : "✅ تم حفظ الرمز السري! من الآن تدخل برقم هاتفك والرمز السري بدون كود واتساب",
+      "success", 5000
+    );
   } catch(e){
+    const code = String((e && e.code) || "");
+    if(code === "app/wrong-current" && curEl){
+      curEl.value = "";
+      try { curEl.focus(); } catch(_e){}
+    }
     showToast("❌ " + _secretErrorMessage(e), "error", 5500);
   } finally {
     if(btn){ delete btn.dataset.busy; btn.innerHTML = oldHtml; btn.disabled = false; }
@@ -28345,6 +28419,39 @@ function _saveChatCacheSafe(convId, msgs){
   } catch(e){}
 }
 
+// v320: تصحيح فرق ساعة الجهاز مع الخادم (Date header) — يُستخدم لوقت إنشاء الرسالة
+// حتى لا تسبق رسالةٌ من جهاز ساعته متقدمة بقية الرسائل أو تفسد ترتيب المحادثات.
+var _chatClockSkew = 0;
+var _chatClockSyncedAt = 0;
+var _chatClockSyncing = null;
+function _syncChatClockSkew(){
+  if(_chatClockSyncing) return _chatClockSyncing;
+  if(_chatClockSyncedAt && (Date.now() - _chatClockSyncedAt) < 10 * 60 * 1000) return Promise.resolve();
+  try {
+    const base = (typeof SUPABASE_URL !== "undefined" && SUPABASE_URL) ? SUPABASE_URL : (window.SUPABASE_URL || "");
+    if(!base) return Promise.resolve();
+    const hdr = (typeof SUPABASE_ANON_KEY !== "undefined" && SUPABASE_ANON_KEY) ? { apikey: SUPABASE_ANON_KEY } : {};
+    const t0 = Date.now();
+    _chatClockSyncing = fetch(base + "/rest/v1/", { method: "HEAD", cache: "no-store", headers: hdr })
+      .then(r => {
+        const d = r.headers.get("date");
+        const t1 = Date.now();
+        if(d){
+          const srv = new Date(d).getTime();
+          if(isFinite(srv)) _chatClockSkew = Math.round(srv + (t1 - t0) / 2 - t1);
+          _chatClockSyncedAt = t1;
+        }
+      })
+      .catch(() => {})
+      .then(() => { _chatClockSyncing = null; });
+  } catch(e) { _chatClockSyncing = null; }
+  return _chatClockSyncing || Promise.resolve();
+}
+function _chatNow(){
+  if(!_chatClockSyncedAt || (Date.now() - _chatClockSyncedAt) > 10 * 60 * 1000) { try { _syncChatClockSkew(); } catch(e){} }
+  return Date.now() + (_chatClockSyncedAt ? _chatClockSkew : 0);
+}
+
 function _recordRecentLiveMsg(msg){
   if(!msg || !msg.conv_id) return;
   window._recentLiveChatMsgs = window._recentLiveChatMsgs || [];
@@ -28421,8 +28528,15 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
 
   // فحص ذكي صارم لمنع تكرار أي فقاعة أو مسح فقاعة مؤقتة أثناء الإرسال
   const existingBubbles = box.querySelectorAll('.chatBubble');
+  // v320: لو الرسالتان لهم معرّفان مؤكدان من الخادم → التكرار بالمعرّف فقط.
+  // (قبل: نفس النص خلال 4 ثوانٍ كان يتحسب تكرار ويُرمى — رسالة "تمام" مرتين كانت تختفي وتظهر لاحقاً فقط)
   for (let i = existingBubbles.length - 1; i >= 0 && i >= existingBubbles.length - 15; i--) {
     const eb = existingBubbles[i];
+    const ebMsgId = eb.getAttribute('data-msg-id');
+    if (m.id && ebMsgId) {
+      if (String(ebMsgId) === String(m.id)) return false;
+      continue;
+    }
     const ebTime = Number(eb.getAttribute('data-created-at')) || 0;
     const ebSender = eb.getAttribute('data-sender-uid');
     const ebCanonSender = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(ebSender) : ebSender;
@@ -28431,8 +28545,8 @@ function _appendBubble(box, m, myUid, animate, otherReadTimestamp = 0){
     const ebText = eb.getAttribute('data-msg-text') || '';
     const timeWin = ebIsTemp ? 60000 : 4000;
     if (sameSide && Math.abs(ebTime - msgTime) <= timeWin) {
-      if (ebText === normText || (m.id && eb.getAttribute('data-msg-id') == m.id)) {
-        if (m.id && !eb.getAttribute('data-msg-id')) {
+      if (ebText === normText || (m.id && ebMsgId == m.id)) {
+        if (m.id && !ebMsgId) {
           eb.removeAttribute('data-temp');
           eb.style.opacity = '1';
           eb.setAttribute('data-msg-id', m.id);
@@ -28690,6 +28804,7 @@ async function _loadChatIntoBox(convId, loadSeq){
     if(loadSeq !== undefined && loadSeq !== window._chatLoadSeq) return;
     if(!window._activeChat || window._activeChat.convId !== convId) return;
 
+    window._chatHiddenIds = hiddenIdsSet; // v320: للفحص الاحتياطي حتى ما ترجعش تظهر رسالة محذوفة "عندي فقط"
     window._chatOtherReadTime = otherReadTime;
 
     // 2) تسجيل أنني قرأت المحادثة الآن
@@ -28779,7 +28894,10 @@ async function _loadChatIntoBox(convId, loadSeq){
       const mTime = Number(m.created_at) || 0;
       const mSender = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(m.sender_uid) : m.sender_uid;
 
+      // v320: لو الرسالتان لهم معرّفان → ليسا تكراراً إلا لو نفس المعرّف (المعالَج فوق عبر seen).
+      // فحص النص+الوقت يبقى فقط للرسائل بدون معرّف حتى لا تختفي رسالة متكررة خلال 4 ثوانٍ.
       const isDuplicate = unique.some(existing => {
+        if(m.id && existing.id) return String(existing.id) === String(m.id);
         const existSender = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(existing.sender_uid) : existing.sender_uid;
         const existTime = Number(existing.created_at) || 0;
         const existText = (existing.text || '').trim();
@@ -29269,6 +29387,8 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     const box = document.getElementById("chatMessagesBox");
     if(!box || !window._activeChat) return;
     if(!_matchesActiveChat(msg)) return;
+    // v320: الرسالة المحذوفة "عندي فقط" ما ترجعش تظهر من الفحص الاحتياطي
+    if(msg.id && window._chatHiddenIds && typeof window._chatHiddenIds.has === "function" && window._chatHiddenIds.has(Number(msg.id))) return;
     if(msg.id && (box.querySelector('[data-msg-id="' + msg.id + '"]') || box.querySelector('[data-msg-key="id_' + msg.id + '"]'))) return;
 
     const myUid2 = auth.currentUser ? auth.currentUser.uid : "";
@@ -29466,12 +29586,78 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
 
   await _loadChatIntoBox(convId, currentLoadSeq);
 
-    // ⚡ فحص احتياطي لحظي فائق السرعة كل ثانية واحدة لضمان عدم تأخر أي رسالة
-  let _lastKnownMsgTs = Date.now() - 60000;
+  // ⚡ فحص احتياطي لحظي فائق السرعة كل ثانية — بالمعرّف (id) وليس بوقت الجهاز
+  // v320: كان المؤشر created_at (ساعة جهاز المُرسل) مقابل Date.now() (ساعة المستقبِل)،
+  // فأي فرق في الساعة (ولو دقيقة) أو رسالة بوقت مستقبلي كانت تخلّي الفحص ما يشوفش الرسالة (تأخير ظهور).
+  // الآن المؤشر = أكبر id وصل (الخادم يولّده تسلسلياً) → مستقل تماماً عن ساعات الأجهزة.
+  let _lastPollId = 0;
+  let _pollReady = false;
+  let _pollInFlight = false;
+  let _pollUseTimeFallback = false;
+  let _lastKnownMsgTs = Date.now() - 60000; // يُستخدم فقط في المسار الاحتياطي لو فشل الترتيب بالـ id
   let _lastReadCheckCounter = 0;
-  // 🧠 تذكّر الرسائل التي تم جلبها سابقاً حتى لا تُعاد تنزيلها كل ثانية (خاصة الرسائل الصوتية الكبيرة)
-  const _pollSeenIds = new Set();
-  let _pollIdFilterOff = false;
+
+  const _runIdPoll = async () => {
+    // أول دورة: نجيب آخر الرسائل (بالـ id) ونقارنها بالموجود في الصندوق (المعرّف الموجود = يتجاهل)
+    // الدورات التالية: نجيب فقط الرسائل الأحدث من أكبر id وصلنا
+    const qs = [];
+    if (!_pollReady) {
+      qs.push(sb.from("chat_messages").select("*").in("conv_id", activeRoomIds).order("id", { ascending: false }).limit(30));
+      if (myCandUids.length && targetCandUids.length) {
+        qs.push(sb.from("chat_messages").select("*").in("sender_uid", targetCandUids).in("receiver_uid", myCandUids).order("id", { ascending: false }).limit(20));
+        qs.push(sb.from("chat_messages").select("*").in("sender_uid", myCandUids).in("receiver_uid", targetCandUids).order("id", { ascending: false }).limit(20));
+      }
+    } else {
+      qs.push(sb.from("chat_messages").select("*").in("conv_id", activeRoomIds).gt("id", _lastPollId).order("id", { ascending: true }).limit(50));
+      if (myCandUids.length && targetCandUids.length) {
+        qs.push(sb.from("chat_messages").select("*").in("sender_uid", targetCandUids).in("receiver_uid", myCandUids).gt("id", _lastPollId).order("id", { ascending: true }).limit(30));
+        qs.push(sb.from("chat_messages").select("*").in("sender_uid", myCandUids).in("receiver_uid", targetCandUids).gt("id", _lastPollId).order("id", { ascending: true }).limit(30));
+      }
+    }
+    const results = await Promise.all(qs);
+    if (results.some(r => r && r.error)) throw new Error("id-poll-failed");
+    const allLatest = [];
+    const seenPoll = new Set();
+    results.forEach(r => {
+      (r?.data || []).forEach(m => {
+        if (!m) return;
+        const mid = Number(m.id);
+        if (isFinite(mid) && mid > _lastPollId) _lastPollId = mid;
+        const mk = m.id ? ("id_" + m.id) : (String(m.created_at || "") + "_" + String(m.sender_uid || ""));
+        if (!seenPoll.has(mk)) { seenPoll.add(mk); allLatest.push(m); }
+      });
+    });
+    _pollReady = true;
+    allLatest.sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0) || (Number(a.id) || 0) - (Number(b.id) || 0));
+    allLatest.forEach(m => _handleIncomingMsg(m, true));
+  };
+
+  const _runTimePollFallback = async () => {
+    // مسار احتياطي فقط لو جدول الرسائل ما يدعمش الترتيب بالـ id لأي سبب
+    const pollSince = Math.max(0, _lastKnownMsgTs - 2000);
+    const qs = [sb.from("chat_messages").select("*").in("conv_id", activeRoomIds).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(30)];
+    if (myCandUids.length && targetCandUids.length) {
+      qs.push(sb.from("chat_messages").select("*").in("sender_uid", targetCandUids).in("receiver_uid", myCandUids).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20));
+      qs.push(sb.from("chat_messages").select("*").in("sender_uid", myCandUids).in("receiver_uid", targetCandUids).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20));
+    }
+    const pollResults = await Promise.all(qs);
+    if (pollResults.some(r => r && r.error)) return;
+    const allLatest = [];
+    const seenPoll = new Set();
+    pollResults.forEach(r => {
+      (r?.data || []).forEach(m => {
+        if (!m) return;
+        const mk = m.id ? ("id_" + m.id) : (String(m.created_at || "") + "_" + String(m.sender_uid || ""));
+        if (!seenPoll.has(mk)) { seenPoll.add(mk); allLatest.push(m); }
+      });
+    });
+    allLatest.sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0));
+    allLatest.forEach(m => {
+      const mTs = Number(m.created_at) || 0;
+      if (mTs > _lastKnownMsgTs) _lastKnownMsgTs = mTs;
+      _handleIncomingMsg(m, true);
+    });
+  };
 
   _chatPollInterval = setInterval(async () => {
     if(!window._activeChat || window._activeChat.convId !== convId) {
@@ -29480,56 +29666,15 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
     }
     const box = document.getElementById("chatMessagesBox");
     if(!box) return;
+    if(_pollInFlight) return; // v320: ما نبدأش دورة جديدة قبل ما تخلص اللي قبلها (كانت تتكدس عند بطء الشبكة)
+    _pollInFlight = true;
 
     try {
-      // 1. جلب الرسائل الأحدث عبر conv_id أو الزوج المباشر وتمريرها للمعالج الموحد
-      const pollSince = Math.max(0, _lastKnownMsgTs - 2000);
-      const _seenIdList = Array.from(_pollSeenIds).slice(-40);
-      const _skipSeenPoll = (q) => {
-        try {
-          if(_pollIdFilterOff || !_seenIdList.length) return q;
-          return q.not("id", "in", "(" + _seenIdList.map(x => '"' + String(x).replace(/"/g, "") + '"').join(",") + ")");
-        } catch(e){ return q; }
-      };
-      const pollQueries = [
-        _skipSeenPoll(sb.from("chat_messages").select("*").in("conv_id", activeRoomIds)).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(30)
-      ];
-      if(myCandUids.length && targetCandUids.length){
-        pollQueries.push(
-          _skipSeenPoll(sb.from("chat_messages").select("*").in("sender_uid", targetCandUids).in("receiver_uid", myCandUids)).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20),
-          _skipSeenPoll(sb.from("chat_messages").select("*").in("sender_uid", myCandUids).in("receiver_uid", targetCandUids)).gt("created_at", pollSince).order("created_at", { ascending: true }).limit(20)
-        );
-      }
-      const pollResults = await Promise.all(pollQueries);
-      // في حال رفض الفلتر لأي سبب: عطّله مرة واحدة وأعد المحاولة في الدورة القادمة بدون فلتر
-      if(pollResults.some(r => r && r.error)){
-        if(!_pollIdFilterOff){ _pollIdFilterOff = true; _pollSeenIds.clear(); }
-        return;
-      }
-      const allLatest = [];
-      const seenPoll = new Set();
-      pollResults.forEach(r => {
-        (r?.data || []).forEach(m => {
-          if(m && m.id != null) _pollSeenIds.add(String(m.id));
-          const mk = m.id ? ("id_" + m.id) : (String(m.created_at || "") + "_" + String(m.sender_uid || ""));
-          if(!seenPoll.has(mk)){
-            seenPoll.add(mk);
-            allLatest.push(m);
-          }
-        });
-      });
-      if(_pollSeenIds.size > 80){
-        const _it = _pollSeenIds.values();
-        while(_pollSeenIds.size > 60){ _pollSeenIds.delete(_it.next().value); }
-      }
-      allLatest.sort((a, b) => (Number(a.created_at) || 0) - (Number(b.created_at) || 0));
-
-      if(allLatest.length > 0){
-        allLatest.forEach(m => {
-          const mTs = Number(m.created_at) || 0;
-          if(mTs > _lastKnownMsgTs) _lastKnownMsgTs = mTs;
-          _handleIncomingMsg(m, true);
-        });
+      if(!_pollUseTimeFallback){
+        try { await _runIdPoll(); }
+        catch(idErr){ _pollUseTimeFallback = true; }
+      } else {
+        await _runTimePollFallback();
       }
 
       // 2. فحص قراءة الطرف الآخر كل 3 دورات وتحديث حالة الاتصال كل 10 ثوانٍ
@@ -29551,7 +29696,7 @@ export async function openChatWithSeller(sellerUid, postId, storeId, targetCusto
           }
         });
       }
-    } catch(e){}
+    } catch(e){} finally { _pollInFlight = false; }
   }, 1000);
 
 }
@@ -29591,6 +29736,7 @@ export async function sendUserChatMessage(){
   }
 
   window._lastChatSendTime = now;
+  const sentAt = (typeof _chatNow === 'function') ? _chatNow() : now; // v320: وقت الخادم المصحّح لوقت الرسالة
 
   const me = auth.currentUser;
   const canonicalMyUid = (typeof getCanonicalChatUid === 'function') ? getCanonicalChatUid(me.uid) : me.uid;
@@ -29620,7 +29766,7 @@ export async function sendUserChatMessage(){
     last_message: text,
     last_sender_uid: canonicalMyUid,
     last_sender_name: senderName,
-    updated_at: now
+    updated_at: sentAt
   });
 
   input.value = "";
@@ -29645,7 +29791,7 @@ export async function sendUserChatMessage(){
 
     tempBubble.setAttribute("data-temp", "1");
     tempBubble.setAttribute("data-msg-text", fullText.trim());
-    tempBubble.setAttribute("data-created-at", String(now));
+    tempBubble.setAttribute("data-created-at", String(sentAt));
     tempBubble.setAttribute("data-sender-uid", canonicalMyUid);
 
     tempBubble.style.opacity = ".92";
@@ -29682,7 +29828,7 @@ export async function sendUserChatMessage(){
 
       store_id: activeChat.storeId,
 
-      created_at: now
+      created_at: sentAt
 
     }).select().single();
 
@@ -29722,7 +29868,7 @@ export async function sendUserChatMessage(){
 
     if(tEl){
 
-      tEl.innerHTML = '<span class="chatCheck sent" title="تم الإرسال (غير مقروءة بعد)">✓✓</span>' + new Date(now).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      tEl.innerHTML = '<span class="chatCheck sent" title="تم الإرسال (غير مقروءة بعد)">✓✓</span>' + new Date(sentAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
     }
 
@@ -29826,7 +29972,7 @@ export async function sendUserChatMessage(){
 
     if(!sc.read_by || typeof sc.read_by !== 'object') sc.read_by = {};
 
-    sc.read_by[me.uid] = now; // المرسل قرأ حتى هذه اللحظة
+    sc.read_by[me.uid] = sentAt; // المرسل قرأ حتى هذه اللحظة
 
     const { error: convErr } = await sb.from("chat_conversations").upsert({
 
@@ -29844,7 +29990,7 @@ export async function sendUserChatMessage(){
 
       last_sender_name: senderName,
 
-      updated_at: now,
+      updated_at: sentAt,
 
       post_context: activeChat.postId ? { id: activeChat.postId, title: postTitle, price: postPrice, image: postImage } : null,
 
@@ -31788,13 +31934,13 @@ async function _sendChatMediaMessage({ text, lastMessage, tempHtml, renderedHtml
     tempDiv.className = "chatBubble outgoing";
     tempDiv.setAttribute("data-temp", "1");
     tempDiv.setAttribute("data-msg-text", fullText);
-    tempDiv.setAttribute("data-created-at", String(Date.now()));
+    tempDiv.setAttribute("data-created-at", String(_chatNow()));
     tempDiv.setAttribute("data-sender-uid", canonicalMyUid);
     tempDiv.innerHTML = quoteHtml + tempHtml;
     box.appendChild(tempDiv);
     box.scrollTop = box.scrollHeight;
   }
-  const now = Date.now();
+  const now = (typeof _chatNow === 'function') ? _chatNow() : Date.now(); // v320: وقت الخادم المصحّح
   const sb = window.supabase || supabase;
   let insertedMsg = null;
   try{
@@ -32688,7 +32834,13 @@ export function startChatPushRealtimeListener(myUid){
 
   const processedEventIds = new Set();
   const sb = window.supabase || supabase;
-  let _lastNotifPollTs = Math.max(Number(localStorage.getItem("tasawuq_last_notif_poll_ts") || "0"), Date.now() - 120000);
+  // v320: مؤشر الرسائل في الخلفية بالمعرّف (id) لكل حساب — وليس بوقت الجهاز المخزّن في localStorage.
+  // (قبل: أي رسالة بوقت مستقبلي من جهاز ساعته متقدمة كانت تقدّم المؤشر وتمنع تنبيه/تحديث القائمة بكل الرسائل الجديدة بعده)
+  const _notifIdKey = "tasawuq_last_notif_poll_id_" + myUid;
+  let _lastNotifPollId = Number(localStorage.getItem(_notifIdKey) || "0") || 0;
+  let _notifPollReady = _lastNotifPollId > 0;
+  let _notifPollInFlight = false;
+  try { localStorage.removeItem("tasawuq_last_notif_poll_ts"); } catch(e){}
   const candUids = (typeof window.getCandidateUids === 'function') ? window.getCandidateUids(myUid) : [myUid];
 
   const _triggerNotification = (msg) => {
@@ -32822,25 +32974,40 @@ export function startChatPushRealtimeListener(myUid){
 
     // ج) نبض احتياطي ذكي كل 3 ثوانٍ لجلب أي رسائل واردة في الخلفية في حال انقطاع الـ WebSocket
     const bgPollInterval = setInterval(async () => {
+      if(_notifPollInFlight) return;
+      _notifPollInFlight = true;
       try {
-        const sinceTs = Math.max(0, _lastNotifPollTs - 2000);
-        const { data: newMsgs } = await sb
+        if(!_notifPollReady){
+          // أول مرة: نثبّت المؤشر على آخر رسالة وصلتني (بدون تنبيه للقديم)
+          const { data: lastRows, error: initErr } = await sb
+            .from("chat_messages")
+            .select("id")
+            .in("receiver_uid", candUids)
+            .order("id", { ascending: false })
+            .limit(1);
+          if(initErr) return;
+          _lastNotifPollId = Number((lastRows && lastRows[0] && lastRows[0].id) || 0) || 0;
+          _notifPollReady = true;
+          try { localStorage.setItem(_notifIdKey, String(_lastNotifPollId)); } catch(e){}
+          return;
+        }
+        const { data: newMsgs, error: pollErr } = await sb
           .from("chat_messages")
           .select("*")
           .in("receiver_uid", candUids)
-          .gt("created_at", sinceTs)
-          .order("created_at", { ascending: true })
-          .limit(20);
-
-        if(newMsgs && newMsgs.length > 0){
-          const maxTs = Math.max(...newMsgs.map(m => Number(m.created_at) || 0));
-          if(maxTs > _lastNotifPollTs){
-            _lastNotifPollTs = maxTs;
-            try { localStorage.setItem("tasawuq_last_notif_poll_ts", String(maxTs)); } catch(e){}
-          }
-          newMsgs.forEach(m => _triggerNotification(m));
+          .gt("id", _lastNotifPollId)
+          .order("id", { ascending: true })
+          .limit(30);
+        if(pollErr || !newMsgs || newMsgs.length === 0) return;
+        const maxId = Math.max(...newMsgs.map(m => Number(m.id) || 0));
+        if(maxId > _lastNotifPollId){
+          _lastNotifPollId = maxId;
+          try { localStorage.setItem(_notifIdKey, String(maxId)); } catch(e){}
         }
-      } catch(e){}
+        // تنبيه فقط للرسائل الحديثة (تجاهل ما تجمّع أثناء غياب طويل عن الموقع)
+        const freshCutoff = Date.now() - 20 * 60 * 1000;
+        newMsgs.forEach(m => { if((Number(m.created_at) || 0) >= freshCutoff) _triggerNotification(m); });
+      } catch(e){} finally { _notifPollInFlight = false; }
     }, 3000);
 
     _chatPushUnsub = () => {
@@ -33198,7 +33365,7 @@ async function uploadAndSendVoiceMessage(blob, durationSec){
 
     reader.onloadend = async () => {
       let insertedMsg = null;
-      const now = Date.now();
+      const now = (typeof _chatNow === 'function') ? _chatNow() : Date.now(); // v320: وقت الخادم المصحّح
       const base64Audio = reader.result;
       try {
         const rawVoiceText = `[صوت:${durationSec || 1}] ` + base64Audio;
@@ -35578,7 +35745,7 @@ window.openNotificationsCenter = function() {
   try { if (typeof renderAdminMonitorBox === "function") renderAdminMonitorBox(); } catch (e) {}
 
   if (typeof isMonitorAdmin === "function" && isMonitorAdmin()) {
-    setTimeout(() => { try { window.loadAdminAlerts({ notify: false }).then(() => window.ackAdminAlerts()); } catch (e) {} }, 900);
+    setTimeout(() => { try { window.loadAdminAlerts({ notify: false, full: true }).then(() => window.ackAdminAlerts()); } catch (e) {} }, 900);
   }
 
 };
@@ -35736,9 +35903,10 @@ function isMonitorAdmin() {
   try {
     const me = (typeof auth !== "undefined" && auth) ? auth.currentUser : null;
     if (!me) return false;
-    if (_monOwnerUids().indexOf(me.uid) >= 0) return true;
-    if (typeof hasAdminPrivilege === "function" && hasAdminPrivilege()) return true;
-    return false;
+    // v2: نفس قائمة الخادم بالضبط (المالك/الأدمن المعتمد بالـ uid فقط).
+    // لا نعتمد على hasAdminPrivilege (علم محلي/هاتف/إيميل): حساب مُعلَّم أدمن محلياً
+    // وكان يستدعي admin_monitor_list كل 15 ثانية كان يسبّب تنبيه "محاولة صلاحيات إدارة" لنفسه.
+    return _monOwnerUids().indexOf(me.uid) >= 0;
   } catch (e) { return false; }
 }
 window.isMonitorAdmin = isMonitorAdmin;
@@ -35792,9 +35960,30 @@ function _monKindIcon(kind, severity) {
   }
 }
 
-// دمج التنبيهات الجديدة + إشعار الجهاز لكل تنبيه جديد (ليس عند أول تحميل)
+// v2: مفتاح الإشعار (لمنع تكرار نفس الإشعار) + الإشعار للخطر/التحذير فقط
+var _monPushedAt = {};
+function _monPushSig(a) {
+  const m = (a && a.meta) || {};
+  return [a && a.kind || "", a && a.actorUid || "", a && a.refId || "", m.fn || "", m.dedupe || ""].join("|");
+}
+function _monShouldPush(a) {
+  // التنبيهات العادية (info) تظهر في قائمة مراقبة الموقع فقط — بدون صوت/توست/إشعار هاتف
+  if (!a) return false;
+  if (a.severity !== "danger" && a.severity !== "warn") return false;
+  const sig = _monPushSig(a);
+  const now = Date.now();
+  const keys = Object.keys(_monPushedAt);
+  if (keys.length > 300) _monPushedAt = {};
+  if (_monPushedAt[sig] && (now - _monPushedAt[sig]) < 300000) return false; // نفس التنبيه خلال 5 دقائق = مرة وحدة
+  _monPushedAt[sig] = now;
+  return true;
+}
+
+// دمج التنبيهات الجديدة + إشعار الجهاز لكل تنبيه جديد يستاهل (ليس عند أول تحميل)
 function _monIngest(alerts, notify) {
   const fresh = [];
+  const byId = {};
+  (_monAlerts || []).forEach(x => { if (x && x.id != null) byId[String(x.id)] = x; });
   (alerts || []).forEach(a => {
     if (!a || a.id == null) return;
     const key = String(a.id);
@@ -35804,20 +35993,26 @@ function _monIngest(alerts, notify) {
     if (isNew) {
       _monAlerts.push(a);
       if (notify && _monReady) fresh.push(a);
+    } else if (byId[key]) {
+      // تنبيه معروف: نحدّث بياناته (عدّاد التكرار/آخر وقت) بدون أي إشعار جديد
+      Object.assign(byId[key], a);
     }
   });
   _monAlerts.sort((x, y) => (y.ts || 0) - (x.ts || 0) || (y.id || 0) - (x.id || 0));
   if (_monAlerts.length > 200) _monAlerts = _monAlerts.slice(0, 200);
 
   fresh.forEach(a => {
+    if (!_monShouldPush(a)) return;
     const title = a.title || "تنبيه مراقبة";
     const body = a.body || "";
+    const reps = Number(a.repeatCount || 1);
+    const bodyTxt = body + (reps > 1 ? (" (تكرر " + reps + " مرة)") : "");
     try {
       if (typeof showDeviceNotification === "function") {
         showDeviceNotification(title, {
-          body: body,
+          body: bodyTxt,
           icon: "/icon-192.png",
-          tag: "mon_" + a.id,
+          tag: "mon_" + (_monPushSig(a).replace(/[^a-z0-9_]/gi, "_").slice(0, 48) || a.id),
           data: { url: window.location.origin }
         });
       }
@@ -35827,7 +36022,7 @@ function _monIngest(alerts, notify) {
     } catch (e) {}
     try {
       if (typeof showToast === "function") {
-        showToast(title + (body ? (" — " + body) : ""), a.severity === "info" ? "info" : "warn", 6000);
+        showToast(title + (bodyTxt ? (" — " + bodyTxt) : ""), a.severity === "info" ? "info" : "warn", 6000);
       }
     } catch (e) {}
   });
@@ -35844,7 +36039,7 @@ window.loadAdminAlerts = async function (opts) {
   if (!sb || typeof sb.rpc !== "function") return;
   _monBusy = true;
   try {
-    const since = _monReady ? Math.max(0, _monLastTs - 3000) : 0;
+    const since = (opts.full || !_monReady) ? 0 : Math.max(0, _monLastTs - 3000);
     const { data, error } = await sb.rpc("admin_monitor_list", { p_since: since, p_limit: 80, p_only_unread: false });
     if (error) {
       const m = String(error.message || "");
@@ -35914,6 +36109,7 @@ window.renderAdminMonitorBox = function () {
           <div style="font-weight:900;font-size:12.5px;color:${color}">${_monEsc(a.title)}</div>
           <div style="font-size:11.5px;font-weight:700;color:#334155;line-height:1.6;margin-top:3px;word-break:break-word">${_monEsc(a.body)}</div>
           <div style="font-size:10.5px;font-weight:700;color:#64748b;margin-top:4px">${who.length ? _monEsc(who.join(" • ")) + " • " : ""}${_monEsc(_monTimeAgo(a.ts))}</div>
+          ${Number(a.repeatCount || 1) > 1 ? `<div style="font-size:10.5px;font-weight:800;color:${color};margin-top:2px">🔁 تكرر ${Number(a.repeatCount)} مرة — آخر مرة ${_monEsc(_monTimeAgo(a.lastTs || a.ts))}</div>` : ""}
         </div>
       </div>
     </div>`;
@@ -35922,13 +36118,13 @@ window.renderAdminMonitorBox = function () {
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px">
       <div style="font-weight:900;font-size:13px;color:#991b1b">🛡️ مراقبة الموقع ${_monUnread > 0 ? `<span style="display:inline-block;background:#dc2626;color:#fff;border-radius:999px;padding:1px 7px;font-size:11px;margin-inline-start:4px">${_monUnread} جديد</span>` : ""}</div>
       <div style="display:flex;gap:6px">
-        <button type="button" onclick="loadAdminAlerts({notify:false})" style="background:#fff;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:800;cursor:pointer">تحديث</button>
+        <button type="button" onclick="loadAdminAlerts({notify:false,full:true})" style="background:#fff;border:1px solid #fecaca;color:#991b1b;border-radius:8px;padding:4px 8px;font-size:11px;font-weight:800;cursor:pointer">تحديث</button>
         <button type="button" onclick="ackAdminAlerts()" style="background:#dc2626;border:none;color:#fff;border-radius:8px;padding:4px 9px;font-size:11px;font-weight:800;cursor:pointer">تعليم كمقروء</button>
       </div>
     </div>
     ${_monSqlMissing ? `<div style="padding:10px;border-radius:10px;background:#fffbeb;border:1px solid #fde68a;color:#92400e;font-size:11.5px;font-weight:800;margin-bottom:8px">⚠️ المراقبة غير مفعّلة على الخادم بعد — شغّل ملف supabase-monitor.sql في Supabase → SQL Editor.</div>` : ""}
     ${rows || `<div style="padding:14px;text-align:center;color:#64748b;font-size:12px;font-weight:800">لا توجد تنبيهات مراقبة حتى الآن</div>`}
-    <div style="font-size:10.5px;color:#94a3b8;font-weight:700;margin-top:4px">تحديث تلقائي كل 15 ثانية — التنبيهات القديمة تُحذف تلقائياً بعد 90 يوم.</div>
+    <div style="font-size:10.5px;color:#94a3b8;font-weight:700;margin-top:4px">تحديث تلقائي كل 15 ثانية — التنبيهات المتكررة تُدمج في تنبيه واحد مع عدّاد التكرار، والقديمة تُحذف بعد 90 يوم. الصوت والإشعار للخطر والتحذير فقط، والعادية (info) تظهر هنا بدون إزعاج.</div>
   `;
 };
 
