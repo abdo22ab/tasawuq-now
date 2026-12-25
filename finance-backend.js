@@ -7,7 +7,7 @@
    ========================================================================== */
 let real = null;
 try {
-  real = await import("./supabase-adapter.js?v=13");
+  real = await import("./supabase-adapter.js?v=14");
 } catch (e) {
   console.warn("finance: real backend unavailable", e);
   real = null;
