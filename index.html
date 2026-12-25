@@ -47,7 +47,7 @@ window.OneSignalDeferred.push(async function(OneSignal) {
 
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', function() {
-    navigator.serviceWorker.register('./sw.js?v=281').then(function(reg) {
+    navigator.serviceWorker.register('./sw.js?v=284').then(function(reg) {
       if (reg && reg.update) reg.update();
     }).catch(function(e){ console.warn('SW reg error:', e); });
   });
@@ -895,7 +895,7 @@ html.dark-mode #authOverlay .r-av{background:#12324e;color:#7dd3fc}
       <div class="r-fc a" style="left:44px;top:224px;transform:rotate(5deg)"><svg width="34" height="34" aria-hidden="true"><use href="#r-ic-food"/></svg>مطاعم</div>
     </div>
     <div class="r-sheet">
-      <h1>سوقك المفتوح لكل شيء</h1>
+      <h1>تسوق الآن كل شي في مكان واحد</h1>
       <p>بيع، اشترِ، وتسوّق بأمان مع محفظتك ومكافآتك</p>
       <button type="button" class="r-btn amber" data-r-go="login">تسجيل الدخول</button>
       <button type="button" class="r-btn" data-r-go="google"><span class="r-g">G</span><span>المتابعة بحساب جوجل</span></button>
@@ -4283,7 +4283,7 @@ html.dark-mode #authOverlay .r-av{background:#12324e;color:#7dd3fc}
 })();
 </script>
 
-<script type="module" src="app.js?v=317"></script>
+<script type="module" src="app.js?v=320"></script>
 
 <!-- 🎬 Script شاشة الفيديو -->
 
@@ -4983,6 +4983,13 @@ html.dark-mode #authOverlay .r-av{background:#12324e;color:#7dd3fc}
       <p id="loginPinModalDesc">اختر رمزاً سرياً من <b>8 خانات فأكثر</b> — حروف أو أرقام أو الاثنين مع بعض — لتسجيل الدخول برقم هاتفك بدون كود واتساب. <b>هذا الرمز منفصل عن الرمز السري للمحفظة.</b></p>
     </div>
     <div class="lp-body">
+      <div class="lp-field hidden" id="lpCurrentField">
+        <label for="loginPinCurrent">الرمز السري الحالي</label>
+        <div class="lp-wrap">
+          <input type="password" id="loginPinCurrent" maxlength="64" autocomplete="current-password" autocapitalize="off" spellcheck="false" placeholder="اكتب رمزك السري الحالي">
+          <button type="button" class="lp-eye" data-lp-eye="loginPinCurrent" aria-label="إظهار أو إخفاء الرمز الحالي" aria-pressed="false"><svg width="21" height="21" aria-hidden="true"><use href="#r-ic-eye"/></svg></button>
+        </div>
+      </div>
       <div class="lp-field">
         <label for="loginPinInput1">الرمز السري الجديد</label>
         <div class="lp-wrap">
@@ -4998,6 +5005,7 @@ html.dark-mode #authOverlay .r-av{background:#12324e;color:#7dd3fc}
         </div>
       </div>
       <ul class="lp-rules" aria-live="polite">
+        <li id="lpRuleCurrent" class="hidden"><span class="lp-dot">✓</span><span>كتبت الرمز السري الحالي</span></li>
         <li id="lpRuleLen"><span class="lp-dot">✓</span><span>8 خانات فأكثر</span></li>
         <li id="lpRuleChars"><span class="lp-dot">✓</span><span>حروف أو أرقام أو الاثنين مع بعض — بدون فراغات</span></li>
         <li id="lpRuleMatch"><span class="lp-dot">✓</span><span>الرمزان متطابقان</span></li>
